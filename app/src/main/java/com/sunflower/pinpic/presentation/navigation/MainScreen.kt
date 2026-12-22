@@ -71,7 +71,8 @@ sealed class MainTab(val icon: ImageVector, val filledIcon: ImageVector, val lab
 @RequiresApi(Build.VERSION_CODES.Q)
 @Composable
 fun MainScreen(
-    currentTab: MutableState<MainTab?>
+    currentTab: MutableState<MainTab?>,
+    onLogout: () -> Unit = {}
 ) {
     val backStack = remember { mutableStateListOf<Any>(MainTab.Gallery) }
     var isGallerySelectionMode by remember { mutableStateOf(false) }
@@ -147,7 +148,8 @@ fun MainScreen(
                                     isFollowing = user.isFollowing
                                 )
                             )
-                        }
+                        },
+                        onLogout = onLogout
                     )
                 }
                 entry<Screen.Settings> {

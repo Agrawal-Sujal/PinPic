@@ -7,4 +7,5 @@ interface AuthRepository {
     suspend fun register(email: String, password: String): Result<Unit>
     suspend fun googleSignIn(idTokenString: String): Result<Unit>
     suspend fun setUsername(username: String): Result<Unit>
+    suspend fun logout(): Result<Unit>
 }

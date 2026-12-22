@@ -51,6 +51,14 @@ class SyncScheduler @Inject constructor(
         )
     }
 
+    /**
+     * Cancels any queued or in-progress background sync work (e.g. on user logout).
+     */
+    fun cancelSync() {
+        Log.d(TAG, "cancelSync called - cancelling unique sync work")
+        workManager.cancelUniqueWork(SyncWorker.UNIQUE_WORK_NAME)
+    }
+
     companion object {
         private const val TAG = "SyncScheduler"
     }

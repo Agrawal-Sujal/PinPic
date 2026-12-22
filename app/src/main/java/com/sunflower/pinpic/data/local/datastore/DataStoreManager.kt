@@ -74,7 +74,9 @@ class DataStoreManager @Inject constructor(
             prefs.remove(FULL_NAME)
             prefs.remove(MOBILE_NUMBER)
             prefs.remove(USER_ID)
+            prefs.remove(DEVICE_ID)
             prefs.remove(LAST_SYNCED_OPERATION_ID)
+            prefs.remove(LAST_SYNCED_REVISION)
         }
     }
 

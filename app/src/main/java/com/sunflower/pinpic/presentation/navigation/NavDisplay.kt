@@ -76,7 +76,14 @@ fun AppNavDisplay() {
                     })
                 }
                 entry<Screen.Main> {
-                    MainScreen(currentTab = currentMainScreen)
+                    MainScreen(
+                        currentTab = currentMainScreen,
+                        onLogout = {
+                            currentMainScreen.value = null
+                            backStack.clear()
+                            backStack.add(Screen.Login)
+                        }
+                    )
                 }
 
 
