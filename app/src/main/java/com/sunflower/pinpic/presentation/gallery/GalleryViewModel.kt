@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sunflower.pinpic.common.Result
+import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.data.local.entity.Visibility
 import com.sunflower.pinpic.data.remote.api.LocationApi
 import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
@@ -18,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -43,7 +45,8 @@ class GalleryViewModel @Inject constructor(
     private val importPhotosUseCase: ImportPhotosUseCase,
     private val mapClusteringSystem: MapClusteringSystem,
     private val syncScheduler: SyncScheduler,
-    private val locationApi: LocationApi
+    private val locationApi: LocationApi,
+    private val dataStoreManager: DataStoreManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GalleryUiState())
@@ -140,7 +143,13 @@ class GalleryViewModel @Inject constructor(
 
     suspend fun searchLocations(query: String): kotlin.Result<List<LocationSuggestionDto>> {
         return try {
-            val response = locationApi.searchLocations(query = query, limit = 6)
+            val token = dataStoreManager.jwtTokenFlow.first()
+                ?: return kotlin.Result.failure(Exception("Not authenticated"))
+            val response = locationApi.searchLocations(
+                bearerToken = "Bearer $token",
+                query = query,
+                limit = 6
+            )
             if (response.isSuccessful) {
                 kotlin.Result.success(response.body() ?: emptyList())
             } else {

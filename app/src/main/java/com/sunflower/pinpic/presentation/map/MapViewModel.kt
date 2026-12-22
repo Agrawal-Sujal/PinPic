@@ -97,7 +97,13 @@ class MapViewModel @Inject constructor(
 
     suspend fun searchLocations(query: String): kotlin.Result<List<LocationSuggestionDto>> {
         return try {
-            val response = locationApi.searchLocations(query = query, limit = 6)
+            val token = dataStoreManager.jwtTokenFlow.first()
+                ?: return kotlin.Result.failure(Exception("Not authenticated"))
+            val response = locationApi.searchLocations(
+                bearerToken = "Bearer $token",
+                query = query,
+                limit = 6
+            )
             if (response.isSuccessful) {
                 kotlin.Result.success(response.body() ?: emptyList())
             } else {
