@@ -42,4 +42,5 @@ sealed class Screen {
         val username: String = "",
         val name: String? = null
     ) : Screen()
+    data class Story(val collectionId: String) : Screen()
 }

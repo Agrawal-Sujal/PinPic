@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sunflower.pinpic.data.local.AppDatabase
+import com.sunflower.pinpic.data.local.dao.CollectionDao
 import com.sunflower.pinpic.data.local.dao.PhotoDao
 import com.sunflower.pinpic.data.local.dao.SyncOperationDao
 import dagger.Module
@@ -155,6 +156,28 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS collections (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT,
+                    photoIdsCsv TEXT NOT NULL,
+                    coverPhotoId INTEGER,
+                    startDate TEXT,
+                    endDate TEXT,
+                    createdAt TEXT NOT NULL,
+                    updatedAt TEXT NOT NULL,
+                    isDeleted INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase {
@@ -163,7 +186,7 @@ object DatabaseModule {
             AppDatabase::class.java,
             "pinpic_db"
         )
-            .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+            .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
             .fallbackToDestructiveMigration(true)
             .build()
     }
@@ -178,5 +201,11 @@ object DatabaseModule {
     @Singleton
     fun provideSyncOperationDao(database: AppDatabase): SyncOperationDao {
         return database.syncOperationDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideCollectionDao(database: AppDatabase): CollectionDao {
+        return database.collectionDao()
     }
 }
