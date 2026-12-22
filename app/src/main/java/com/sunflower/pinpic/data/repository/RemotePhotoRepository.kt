@@ -3,6 +3,7 @@ package com.sunflower.pinpic.data.repository
 import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.entity.Visibility
 import com.sunflower.pinpic.domain.model.Cluster
+import com.sunflower.pinpic.domain.model.Location
 import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.domain.repository.PhotoRepository
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,18 @@ class RemotePhotoRepository @Inject constructor() : PhotoRepository {
     }
 
     override suspend fun addPhotosInCluster(photos: List<Photo>, cluster: Cluster): Boolean {
+        TODO("Not yet implemented")
+    }
+
+    override suspend fun editPhotoDetails(
+        photo: Photo,
+        newName: String,
+        newVisibility: Visibility,
+        newLocation: Location?,
+        newTakenAt: String,
+        resetLocation: Boolean,
+        resetDate: Boolean
+    ): Boolean {
         TODO("Not yet implemented")
     }
 }

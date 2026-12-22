@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.entity.Visibility
+import com.sunflower.pinpic.data.remote.api.LocationApi
+import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
 import com.sunflower.pinpic.domain.map.MapClusteringSystem
+import com.sunflower.pinpic.domain.model.Location
 import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.domain.repository.PhotoRepository
 import com.sunflower.pinpic.domain.usecase.ImportPhotosUseCase
@@ -39,7 +42,8 @@ class GalleryViewModel @Inject constructor(
     private val photoRepository: PhotoRepository,
     private val importPhotosUseCase: ImportPhotosUseCase,
     private val mapClusteringSystem: MapClusteringSystem,
-    private val syncScheduler: SyncScheduler
+    private val syncScheduler: SyncScheduler,
+    private val locationApi: LocationApi
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GalleryUiState())
@@ -131,6 +135,44 @@ class GalleryViewModel @Inject constructor(
     fun updatePhotosVisibility(photos: List<Photo>, visibility: Visibility) {
         viewModelScope.launch {
             photoRepository.updatePhotosVisibility(photos, visibility)
+        }
+    }
+
+    suspend fun searchLocations(query: String): kotlin.Result<List<LocationSuggestionDto>> {
+        return try {
+            val response = locationApi.searchLocations(query = query, limit = 6)
+            if (response.isSuccessful) {
+                kotlin.Result.success(response.body() ?: emptyList())
+            } else {
+                kotlin.Result.failure(Exception("HTTP ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            kotlin.Result.failure(e)
+        }
+    }
+
+    fun editPhotoDetails(
+        photo: Photo,
+        newName: String,
+        newVisibility: Visibility,
+        newLocation: Location?,
+        newTakenAt: String,
+        resetLocation: Boolean = false,
+        resetDate: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val updated = photoRepository.editPhotoDetails(
+                photo = photo,
+                newName = newName,
+                newVisibility = newVisibility,
+                newLocation = newLocation,
+                newTakenAt = newTakenAt,
+                resetLocation = resetLocation,
+                resetDate = resetDate
+            )
+            if (updated) {
+                mapClusteringSystem.rebuild()
+            }
         }
     }
 

@@ -18,4 +18,13 @@ interface PhotoRepository {
     suspend fun updateCluster(cluster: Cluster): Boolean
     suspend fun deletePhotos(photos: List<Photo>): Boolean
     suspend fun addPhotosInCluster(photos:List<Photo>,cluster:Cluster): Boolean
+    suspend fun editPhotoDetails(
+        photo: Photo,
+        newName: String,
+        newVisibility: Visibility,
+        newLocation: com.sunflower.pinpic.domain.model.Location?,
+        newTakenAt: String,
+        resetLocation: Boolean = false,
+        resetDate: Boolean = false
+    ): Boolean
 }
