@@ -63,7 +63,7 @@ class OtherUserProfileViewModel @Inject constructor(
                     val user = result.data
                     _uiState.update {
                         it.copy(
-                            userId = user.id,
+                            userId = user.id.toString(),
                             name = user.name ?: user.username,
                             username = user.username,
                             pictureUrl = user.pictureUrl ?: "",

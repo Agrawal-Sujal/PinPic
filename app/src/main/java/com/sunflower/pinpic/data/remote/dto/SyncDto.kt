@@ -11,27 +11,36 @@ data class LocationSyncDto(
 
 @Serializable
 data class ClusterSyncDto(
-    val globalClusterId: String? = null,
+    val localId: String? = null,
+    val globalClusterId: Long? = null,
     val location: LocationSyncDto? = null,
-    val thumbnailPhotoGlobalId: String? = null,
+    val thumbnailPhotoGlobalId: Long? = null,
     val photoCount: Int? = null,
     val visibility: String? = null,
     val publicPhotoCount: Int? = null,
     val privatePhotoCount: Int? = null,
-    val friendPhotoCount: Int? = null,
     val isDeleted: Boolean? = false,
     val revision: Long? = null
 )
 
 @Serializable
 data class PhotoSyncDto(
-    val globalPhotoId: String? = null,
-    val globalClusterId: String? = null,
+    val localId: String? = null,
+    val globalPhotoId: Long? = null,
+    val globalClusterId: Long? = null,
     val name: String? = null,
-    val s3Key: String? = null,
+    val photoUrl: String? = null,
     val takenAt: String? = null,
     val editedAt: String? = null,
     val location: LocationSyncDto? = null,
+    val isLocationEdited: Boolean? = null,
+    val isDateEdited: Boolean? = null,
+    val originalLatitude: Double? = null,
+    val originalLongitude: Double? = null,
+    val originalLocationName: String? = null,
+    val originalTakenAt: String? = null,
+    val clearLocation: Boolean? = null,
+    val clearCluster: Boolean? = null,
     val visibility: String? = null,
     val size: Long? = null,
     val isDeleted: Boolean? = false,
@@ -40,34 +49,44 @@ data class PhotoSyncDto(
 
 @Serializable
 data class PhotoDeltaDto(
-    val photoId: String,
+    val photoId: Long,
     val revision: Long = 0L,
     val isEcho: Boolean = false,
     val isDeleted: Boolean = false,
-    val clusterId: String? = null,
+    val clusterId: Long? = null,
     val name: String? = null,
-    val s3Key: String? = null,
-    val downloadUrl: String? = null,
+    val photoUrl: String? = null,
     val takenAt: String? = null,
     val editedAt: String? = null,
     val location: LocationSyncDto? = null,
+    val isLocationEdited: Boolean? = null,
+    val isDateEdited: Boolean? = null,
+    val originalLatitude: Double? = null,
+    val originalLongitude: Double? = null,
+    val originalLocationName: String? = null,
+    val originalTakenAt: String? = null,
     val visibility: String? = null,
     val size: Long? = null
 )
 
 @Serializable
 data class ClusterDeltaDto(
-    val clusterId: String,
+    val clusterId: Long,
     val revision: Long = 0L,
     val isEcho: Boolean = false,
     val isDeleted: Boolean = false,
     val location: LocationSyncDto? = null,
-    val thumbnailPhotoId: String? = null,
+    val thumbnailPhotoId: Long? = null,
     val photoCount: Int? = null,
     val visibility: String? = null,
     val publicPhotoCount: Int? = null,
-    val privatePhotoCount: Int? = null,
-    val friendPhotoCount: Int? = null
+    val privatePhotoCount: Int? = null
+)
+
+@Serializable
+data class SyncIdMappingDto(
+    val localId: String? = null,
+    val globalId: Long? = null
 )
 
 @Serializable
@@ -80,7 +99,9 @@ data class SyncPushRequest(
 @Serializable
 data class SyncPushResponse(
     val status: String,
-    val message: String? = null
+    val message: String? = null,
+    val clusterIdMappings: List<SyncIdMappingDto> = emptyList(),
+    val photoIdMappings: List<SyncIdMappingDto> = emptyList()
 )
 
 @Serializable

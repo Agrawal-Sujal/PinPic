@@ -28,14 +28,21 @@ fun EntityLocation.toDomain(): DomainLocation {
 fun Photo.toEntity(): PhotoEntity {
     return PhotoEntity(
         localPhotoId = localPhotoId,
-        globalPhotoId = globalPhotoId ?: java.util.UUID.randomUUID().toString(),
+        globalPhotoId = globalPhotoId,
         clusterId = clusterId,
         userId = userId,
         photoName = photoName,
+        photoUrl = remotePhotoUrl,
         takenAt = takenAt,
         uploadedAt = uploadedAt,
         editedAt = editedAt,
         location = location?.toEntity(),
+        isLocationEdited = isLocationEdited,
+        isDateEdited = isDateEdited,
+        originalLatitude = originalLatitude,
+        originalLongitude = originalLongitude,
+        originalLocationName = originalLocationName,
+        originalTakenAt = originalTakenAt,
         visibility = visibility,
         photoUri = photoUrl, // assuming photoUrl in domain maps to photoUri in entity
         lowerResolutionPhotoUri = lowerResolutionPhotoUrl
@@ -53,23 +60,29 @@ fun PhotoEntity.toDomain(): Photo {
         uploadedAt = uploadedAt,
         editedAt = editedAt,
         location = location?.toDomain(),
+        isLocationEdited = isLocationEdited,
+        isDateEdited = isDateEdited,
+        originalLatitude = originalLatitude,
+        originalLongitude = originalLongitude,
+        originalLocationName = originalLocationName,
+        originalTakenAt = originalTakenAt,
         visibility = visibility,
         photoUrl = photoUri,
-        lowerResolutionPhotoUrl = lowerResolutionPhotoUri
+        lowerResolutionPhotoUrl = lowerResolutionPhotoUri,
+        remotePhotoUrl = photoUrl
     )
 }
 
 fun Cluster.toEntity(): ClusterEntity {
     return ClusterEntity(
         localClusterId = localClusterId,
-        globalClusterId = globalClusterId ?: java.util.UUID.randomUUID().toString(),
+        globalClusterId = globalClusterId,
         location = location?.toEntity(),
         thumbnailId = thumbnail?.localPhotoId?.takeIf { it > 0 },
         photoCount = photoCount,
         visibility = visibility,
         publicPhotoCount = publicPhotoCount,
-        privatePhotoCount = privatePhotoCount,
-        friendPhotoCount = friendPhotoCount
+        privatePhotoCount = privatePhotoCount
     )
 }
 
@@ -83,7 +96,6 @@ fun ClusterEntity.toDomain(photos: List<Photo>? = null, thumbnail: Photo? = null
         photoCount = photoCount,
         visibility = visibility,
         publicPhotoCount = publicPhotoCount,
-        privatePhotoCount = privatePhotoCount,
-        friendPhotoCount = friendPhotoCount
+        privatePhotoCount = privatePhotoCount
     )
 }

@@ -98,7 +98,7 @@ fun MainScreen(
                         onNavigateToUserProfile = { user ->
                             backStack.add(
                                 Screen.OtherUserProfile(
-                                    userId = user.id,
+                                    userId = user.id.toString(),
                                     username = user.username,
                                     name = user.name,
                                     pictureUrl = user.pictureUrl,

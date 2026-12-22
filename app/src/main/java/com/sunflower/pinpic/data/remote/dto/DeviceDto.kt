@@ -6,15 +6,15 @@ import kotlinx.serialization.Serializable
 data class DeviceRegistrationRequest(
     val device: String? = null,
     val deviceId: String? = null,
-    val userId: String? = null,
+    val userId: Long? = null,
     val lastAckCursor: String? = null
 )
 
 @Serializable
 data class DeviceResponse(
-    val deviceId: String? = null,
+    val deviceId: Long? = null,
     val device: String? = null,
-    val userId: String? = null,
+    val userId: Long? = null,
     val lastAckCursor: String? = null,
     val lastSeenAt: String? = null,
     val createdAt: String? = null,

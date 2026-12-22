@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
 data class ClusterEntity(
     @PrimaryKey(autoGenerate = true)
     val localClusterId: Int = 0,
-    val globalClusterId: String? = null,
+    val globalClusterId: Long? = null,
     @Embedded
     val location: Location? = null,
     val thumbnailId: Int? = null,
@@ -16,15 +16,10 @@ data class ClusterEntity(
     val visibility: Visibility = Visibility.PRIVATE,
     val publicPhotoCount: Int = 0,
     val privatePhotoCount: Int = 0,
-    val friendPhotoCount: Int = 0,
     val isDeleted: Boolean = false,
     val revision: Long = 0L
 ) {
     fun calculateVisibility(): Visibility {
-        return when {
-            publicPhotoCount > 0 -> Visibility.PUBLIC
-            friendPhotoCount > 0 -> Visibility.FRIENDS
-            else -> Visibility.PRIVATE
-        }
+        return if (publicPhotoCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
     }
 }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -116,20 +115,7 @@ fun ChangeVisibilityBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Option 2: Share with Friends
-            VisibilityOptionRow(
-                title = "Share with Friends",
-                subtitle = "Visible to your friends",
-                icon = Icons.Filled.People,
-                iconTint = Color(0xFF2E7D32),
-                iconContainerColor = Color(0xFFE8F5E9),
-                isSelected = selectedVisibility == Visibility.FRIENDS,
-                onClick = { selectedVisibility = Visibility.FRIENDS }
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Option 3: Make Public
+            // Option 2: Make Public
             VisibilityOptionRow(
                 title = "Make Public",
                 subtitle = "Visible to everyone",

@@ -91,29 +91,39 @@ class OtherUserMapViewModel @Inject constructor(
             val lon = dto.location.longitude ?: return@mapNotNull null
 
             val domainPhotos = dto.photos.map { p ->
+                val photoLoc = p.location ?: dto.location
                 Photo(
                     localPhotoId = abs(p.photoId.hashCode()),
                     globalPhotoId = p.photoId,
-                    userId = p.userId,
+                    clusterId = p.clusterId?.toInt(),
+                    userId = p.userId.toString(),
                     photoName = p.name ?: "Photo",
                     takenAt = p.takenAt ?: "",
                     editedAt = "",
-                    photoUrl = p.downloadUrl ?: "",
-                    visibility = if (p.visibility == "FRIENDS") Visibility.FRIENDS else Visibility.PUBLIC,
+                    photoUrl = p.photoUrl ?: "",
+                    remotePhotoUrl = p.photoUrl,
+                    isLocationEdited = p.isLocationEdited ?: false,
+                    isDateEdited = p.isDateEdited ?: false,
+                    originalLatitude = p.originalLatitude,
+                    originalLongitude = p.originalLongitude,
+                    originalLocationName = p.originalLocationName,
+                    originalTakenAt = p.originalTakenAt,
+                    visibility = Visibility.PUBLIC,
                     location = Location(
-                        latitude = lat,
-                        longitude = lon,
-                        locationName = dto.location.locationName ?: "Unknown Location",
-                        isEdited = false
+                        latitude = photoLoc.latitude ?: lat,
+                        longitude = photoLoc.longitude ?: lon,
+                        locationName = photoLoc.locationName ?: "Unknown Location",
+                        isEdited = p.isLocationEdited ?: false
                     )
                 )
             }
 
             val clusterIdKey = dto.clusterId
+            val clusterGlobalId = clusterIdKey.toLongOrNull()
             val intId = abs(clusterIdKey.hashCode())
             Cluster(
                 localClusterId = intId,
-                globalClusterId = clusterIdKey,
+                globalClusterId = clusterGlobalId,
                 location = Location(
                     latitude = lat,
                     longitude = lon,
@@ -122,7 +132,7 @@ class OtherUserMapViewModel @Inject constructor(
                 ),
                 thumbnail = Photo(
                     localPhotoId = 0,
-                    userId = dto.userId,
+                    userId = dto.userId.toString(),
                     photoName = "Thumbnail",
                     takenAt = "",
                     editedAt = "",
@@ -130,7 +140,7 @@ class OtherUserMapViewModel @Inject constructor(
                 ),
                 photoCount = if (dto.photoCount > 0) dto.photoCount else domainPhotos.size,
                 photos = domainPhotos,
-                visibility = if (dto.visibility == "FRIENDS") Visibility.FRIENDS else Visibility.PUBLIC
+                visibility = Visibility.PUBLIC
             )
         }
 

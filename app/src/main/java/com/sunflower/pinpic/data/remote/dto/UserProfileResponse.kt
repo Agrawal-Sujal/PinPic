@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class UserProfileResponse(
-    val id: String,
+    val id: Long,
     val email: String? = null,
     val username: String,
     val name: String? = null,
