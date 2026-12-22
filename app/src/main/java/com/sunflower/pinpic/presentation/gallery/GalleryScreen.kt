@@ -78,7 +78,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -204,6 +206,7 @@ fun GalleryContent(
 
     val inSelectionMode = selectedPhotos.isNotEmpty()
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(inSelectionMode) {
         onSelectionModeChange?.invoke(inSelectionMode)
@@ -262,12 +265,23 @@ fun GalleryContent(
                     onShare = { /* No-op as requested */ },
                     onInfo = { showGalleryInfoDialog = true },
                     onSaveToDevice = {
-                        savePhotosToDevice(
-                            context,
-                            selectedPhotos.toList()
-                        )
-                        Toast.makeText(context, "Saved to device", Toast.LENGTH_SHORT).show()
+                        val toSave = selectedPhotos.toList()
                         selectedPhotos.clear()
+                        Toast.makeText(
+                            context,
+                            if (toSave.size == 1) "Saving photo..." else "Saving ${toSave.size} photos...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        coroutineScope.launch {
+                            val result = savePhotosToDevice(context, toSave)
+                            val msg = when {
+                                result.failedCount == 0 && result.savedCount == 1 -> "Saved photo to Pictures/PinPic"
+                                result.failedCount == 0 -> "Saved ${result.savedCount} photos to Pictures/PinPic"
+                                result.savedCount == 0 -> "Failed to save photos"
+                                else -> "Saved ${result.savedCount}, failed ${result.failedCount}"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onDelete = { showDeleteConfirmDialog = true },
                     onEdit = onEdit
