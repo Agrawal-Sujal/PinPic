@@ -211,11 +211,19 @@ fun FullScreenPhotoViewer(
                         }
                         BottomBarAction(icon = Icons.Outlined.Save, text = "Save") {
                             val currentPhoto = photos[pagerState.currentPage]
-                            com.sunflower.pinpic.common.MediaStoreUtils.savePhotosToDevice(
-                                context,
-                                listOf(currentPhoto)
-                            )
-                            Toast.makeText(context, "Saved to device", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Saving photo...", Toast.LENGTH_SHORT).show()
+                            coroutineScope.launch {
+                                val result = com.sunflower.pinpic.common.MediaStoreUtils.savePhotosToDevice(
+                                    context,
+                                    listOf(currentPhoto)
+                                )
+                                val msg = if (result.savedCount > 0) {
+                                    "Saved photo to Pictures/PinPic"
+                                } else {
+                                    "Failed to save photo"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
                         }
                         if (onEditPhoto != null) {
                             BottomBarAction(icon = Icons.Outlined.Edit, text = "Edit") {
