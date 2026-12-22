@@ -32,12 +32,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import com.sunflower.pinpic.data.remote.dto.UserProfileResponse
+import com.sunflower.pinpic.presentation.profile.components.FollowListBottomSheet
+import com.sunflower.pinpic.presentation.profile.components.FollowListType
 
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
     onNavigateToEditProfile: () -> Unit = {},
-    onNavigateToSettings: () -> Unit = {}
+    onNavigateToSettings: () -> Unit = {},
+    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -123,14 +127,22 @@ fun ProfileScreen(
                         text = "${uiState.followerCount} Followers",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.openFollowList(FollowListType.FOLLOWERS) }
+                            .padding(vertical = 2.dp)
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Text(
                         text = "${uiState.followingCount} Following",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.openFollowList(FollowListType.FOLLOWING) }
+                            .padding(vertical = 2.dp)
                     )
                 }
             }
@@ -176,6 +188,19 @@ fun ProfileScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+        }
+
+        if (uiState.followListType != null) {
+            FollowListBottomSheet(
+                title = uiState.followListType!!.title,
+                users = uiState.followListUsers,
+                isLoading = uiState.isFollowListLoading,
+                errorMessage = uiState.followListError,
+                currentUserId = uiState.userId,
+                onDismissRequest = { viewModel.closeFollowList() },
+                onUserClick = onNavigateToUserProfile,
+                onToggleFollow = { user -> viewModel.toggleFollowInList(user) }
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))

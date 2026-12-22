@@ -2,7 +2,12 @@ package com.sunflower.pinpic.presentation.profile
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
+import com.sunflower.pinpic.data.remote.api.UserApi
+import com.sunflower.pinpic.data.remote.dto.UserProfileResponse
+import com.sunflower.pinpic.domain.repository.UserRepository
+import com.sunflower.pinpic.presentation.profile.components.FollowListType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,22 +17,27 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import com.sunflower.pinpic.data.remote.api.UserApi
 
 data class ProfileUiState(
+    val userId: String = "",
     val fullName: String = "",
     val email: String = "",
     val mobileNumber: String = "",
     val pictureUrl: String = "",
     val username: String = "",
     val followerCount: Int = 0,
-    val followingCount: Int = 0
+    val followingCount: Int = 0,
+    val followListType: FollowListType? = null,
+    val followListUsers: List<UserProfileResponse> = emptyList(),
+    val isFollowListLoading: Boolean = false,
+    val followListError: String? = null
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val dataStoreManager: DataStoreManager,
-    private val userApi: UserApi
+    private val userApi: UserApi,
+    private val userRepository: UserRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
@@ -44,23 +54,90 @@ class ProfileViewModel @Inject constructor(
                 ) { f, e, m -> Triple(f, e, m) },
                 dataStoreManager.pictureUrlFlow,
                 dataStoreManager.usernameFlow,
+                dataStoreManager.userIdFlow,
                 _networkStats
-            ) { triple, pictureUrl, username, stats ->
+            ) { triple, pictureUrl, username, userId, stats ->
                 val (fullName, email, mobileNumber) = triple
-                ProfileUiState(
-                    fullName = fullName ?: "Name",
-                    email = email ?: "email@example.com",
-                    mobileNumber = mobileNumber ?: "",
-                    pictureUrl = pictureUrl ?: "",
-                    username = username ?: "username",
-                    followerCount = stats.first,
-                    followingCount = stats.second
-                )
-            }.collect { state ->
-                _uiState.update { state }
+                Triple(triple, Pair(pictureUrl, username), Pair(userId, stats))
+            }.collect { (triple, picUser, idStats) ->
+                val (fullName, email, mobileNumber) = triple
+                val (pictureUrl, username) = picUser
+                val (userId, stats) = idStats
+                _uiState.update { current ->
+                    current.copy(
+                        userId = userId ?: current.userId,
+                        fullName = fullName ?: "Name",
+                        email = email ?: "email@example.com",
+                        mobileNumber = mobileNumber ?: "",
+                        pictureUrl = pictureUrl ?: "",
+                        username = username ?: "username",
+                        followerCount = stats.first,
+                        followingCount = stats.second
+                    )
+                }
             }
         }
         fetchProfile()
+    }
+
+    fun openFollowList(type: FollowListType) {
+        val targetUserId = _uiState.value.userId
+        if (targetUserId.isBlank()) return
+        _uiState.update {
+            it.copy(
+                followListType = type,
+                followListUsers = emptyList(),
+                isFollowListLoading = true,
+                followListError = null
+            )
+        }
+        viewModelScope.launch {
+            val result = when (type) {
+                FollowListType.FOLLOWERS -> userRepository.getFollowers(targetUserId)
+                FollowListType.FOLLOWING -> userRepository.getFollowings(targetUserId)
+            }
+            when (result) {
+                is Result.Success -> _uiState.update {
+                    it.copy(followListUsers = result.data, isFollowListLoading = false)
+                }
+                is Result.Error -> _uiState.update {
+                    it.copy(followListError = result.message, isFollowListLoading = false)
+                }
+            }
+        }
+    }
+
+    fun closeFollowList() {
+        _uiState.update { it.copy(followListType = null, followListError = null) }
+    }
+
+    fun toggleFollowInList(target: UserProfileResponse) {
+        val wasFollowing = target.isFollowing
+        _uiState.update { state ->
+            state.copy(
+                followListUsers = state.followListUsers.map {
+                    if (it.id == target.id) it.copy(isFollowing = !wasFollowing) else it
+                },
+                followingCount = if (!wasFollowing) state.followingCount + 1 else maxOf(0, state.followingCount - 1)
+            )
+        }
+        viewModelScope.launch {
+            val result = if (wasFollowing) {
+                userRepository.unfollowUser(target.id.toString())
+            } else {
+                userRepository.followUser(target.id.toString())
+            }
+            if (result is Result.Error) {
+                _uiState.update { state ->
+                    state.copy(
+                        followListUsers = state.followListUsers.map {
+                            if (it.id == target.id) it.copy(isFollowing = wasFollowing) else it
+                        },
+                        followingCount = if (wasFollowing) state.followingCount + 1 else maxOf(0, state.followingCount - 1)
+                    )
+                }
+            }
+        }
     }
 
     private fun fetchProfile() {

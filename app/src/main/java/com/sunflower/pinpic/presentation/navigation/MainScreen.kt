@@ -116,7 +116,20 @@ fun MainScreen(
                 entry<MainTab.Profile> {
                     ProfileScreen(
                         onNavigateToEditProfile = { backStack.add(Screen.EditProfile) },
-                        onNavigateToSettings = { backStack.add(Screen.Settings) }
+                        onNavigateToSettings = { backStack.add(Screen.Settings) },
+                        onNavigateToUserProfile = { user ->
+                            backStack.add(
+                                Screen.OtherUserProfile(
+                                    userId = user.id.toString(),
+                                    username = user.username,
+                                    name = user.name,
+                                    pictureUrl = user.pictureUrl,
+                                    followerCount = user.followerCount,
+                                    followingCount = user.followingCount,
+                                    isFollowing = user.isFollowing
+                                )
+                            )
+                        }
                     )
                 }
                 entry<Screen.Settings> {
@@ -139,6 +152,19 @@ fun MainScreen(
                                     userId = userId,
                                     username = username,
                                     name = screen.name
+                                )
+                            )
+                        },
+                        onNavigateToUserProfile = { user ->
+                            backStack.add(
+                                Screen.OtherUserProfile(
+                                    userId = user.id.toString(),
+                                    username = user.username,
+                                    name = user.name,
+                                    pictureUrl = user.pictureUrl,
+                                    followerCount = user.followerCount,
+                                    followingCount = user.followingCount,
+                                    isFollowing = user.isFollowing
                                 )
                             )
                         }

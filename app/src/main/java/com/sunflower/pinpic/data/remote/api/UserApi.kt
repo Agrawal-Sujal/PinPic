@@ -76,4 +76,16 @@ interface UserApi {
         @Header("Authorization") bearerToken: String,
         @Path("followingId") followingId: String
     ): Response<Unit>
+
+    @GET("users/{userId}/followers")
+    suspend fun getFollowers(
+        @Header("Authorization") bearerToken: String,
+        @Path("userId") userId: String
+    ): Response<List<UserProfileResponse>>
+
+    @GET("users/{userId}/followings")
+    suspend fun getFollowings(
+        @Header("Authorization") bearerToken: String,
+        @Path("userId") userId: String
+    ): Response<List<UserProfileResponse>>
 }
