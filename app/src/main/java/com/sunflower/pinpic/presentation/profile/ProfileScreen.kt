@@ -41,9 +41,43 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
     onNavigateToEditProfile: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
-    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {}
+    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {},
+    onLogout: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
+
+    LaunchedEffect(viewModel) {
+        viewModel.sideEffect.collect { effect ->
+            when (effect) {
+                ProfileSideEffect.NavigateToLogin -> onLogout()
+            }
+        }
+    }
+
+    if (uiState.showLogoutConfirmation) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissLogoutConfirmation() },
+            title = { Text("Log Out") },
+            text = {
+                Text("Are you sure you want to log out of PinPic? Local cached photos and data will be cleared from this device.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.confirmLogout() },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("Log Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissLogoutConfirmation() }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val cardColor = MaterialTheme.colorScheme.surface
@@ -265,7 +299,8 @@ fun ProfileScreen(
 
         // Logout Button
         Button(
-            onClick = { /* Handle Logout */ },
+            onClick = { viewModel.requestLogoutConfirmation() },
+            enabled = !uiState.isLoggingOut,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
@@ -276,18 +311,33 @@ fun ProfileScreen(
             ),
             shape = RoundedCornerShape(16.dp)
         ) {
-            Icon(
-                Icons.AutoMirrored.Outlined.ExitToApp,
-                contentDescription = "Logout",
-                tint = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                "Log Out",
-                color = MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            )
+            if (uiState.isLoggingOut) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "Logging Out...",
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            } else {
+                Icon(
+                    Icons.AutoMirrored.Outlined.ExitToApp,
+                    contentDescription = "Logout",
+                    tint = MaterialTheme.colorScheme.error
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "Log Out",
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            }
         }
     }
 }

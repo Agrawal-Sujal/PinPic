@@ -1,6 +1,14 @@
 package com.sunflower.pinpic.data.repository
 
+import android.content.Context
+import android.os.Environment
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
 import com.sunflower.pinpic.common.Result
+import com.sunflower.pinpic.data.local.AppDatabase
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.data.remote.api.AuthApi
 import com.sunflower.pinpic.data.remote.dto.GoogleAuthRequest
@@ -10,13 +18,21 @@ import com.sunflower.pinpic.data.remote.dto.SetUsernameRequest
 import com.sunflower.pinpic.data.remote.parseResponse
 import com.sunflower.pinpic.domain.repository.AuthRepository
 import com.sunflower.pinpic.domain.repository.DeviceRepository
+import com.sunflower.pinpic.worker.SyncScheduler
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 
 class AuthRepositoryImpl @Inject constructor(
     private val api: AuthApi,
     private val dataStoreManager: DataStoreManager,
-    private val deviceRepository: DeviceRepository
+    private val deviceRepository: DeviceRepository,
+    private val appDatabase: AppDatabase,
+    private val syncScheduler: SyncScheduler,
+    @ApplicationContext private val context: Context
 ) : AuthRepository {
 
     override suspend fun login(email: String, password: String): Result<Unit> {
@@ -98,5 +114,55 @@ class AuthRepositoryImpl @Inject constructor(
             }
             is Result.Error -> Result.Error(result.message)
         }
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
+    override suspend fun logout(): Result<Unit> = withContext(Dispatchers.IO) {
+        // 1. Cancel any queued or in-progress background sync work
+        try {
+            syncScheduler.cancelSync()
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to cancel sync work on logout", e)
+        }
+
+        // 2. Clear all tables in local Room database
+        try {
+            appDatabase.clearAllTables()
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to clear Room database on logout", e)
+        }
+
+        // 3. Delete locally saved photo files and thumbnails
+        try {
+            context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { dir ->
+                if (dir.exists()) dir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+            val thumbnailsDir = File(context.filesDir, "thumbnails")
+            if (thumbnailsDir.exists()) {
+                thumbnailsDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to clear local media files on logout", e)
+        }
+
+        // 4. Clear Coil image caches
+        try {
+            context.imageLoader.memoryCache?.clear()
+            context.imageLoader.diskCache?.clear()
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to clear Coil cache on logout", e)
+        }
+
+        // 5. Clear Google Credential Manager state
+        try {
+            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to clear credential state on logout", e)
+        }
+
+        // 6. Clear DataStore auth and sync state
+        dataStoreManager.clearAuthInfo()
+
+        Result.Success(Unit)
     }
 }

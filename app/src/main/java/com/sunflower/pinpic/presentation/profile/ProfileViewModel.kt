@@ -6,17 +6,24 @@ import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.data.remote.api.UserApi
 import com.sunflower.pinpic.data.remote.dto.UserProfileResponse
+import com.sunflower.pinpic.domain.repository.AuthRepository
 import com.sunflower.pinpic.domain.repository.UserRepository
 import com.sunflower.pinpic.presentation.profile.components.FollowListType
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+sealed interface ProfileSideEffect {
+    data object NavigateToLogin : ProfileSideEffect
+}
 
 data class ProfileUiState(
     val userId: String = "",
@@ -30,18 +37,25 @@ data class ProfileUiState(
     val followListType: FollowListType? = null,
     val followListUsers: List<UserProfileResponse> = emptyList(),
     val isFollowListLoading: Boolean = false,
-    val followListError: String? = null
+    val followListError: String? = null,
+    val showLogoutConfirmation: Boolean = false,
+    val isLoggingOut: Boolean = false
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val dataStoreManager: DataStoreManager,
     private val userApi: UserApi,
-    private val userRepository: UserRepository
+    private val userRepository: UserRepository,
+    private val authRepository: AuthRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+    private val _sideEffect = Channel<ProfileSideEffect>(Channel.BUFFERED)
+    val sideEffect = _sideEffect.receiveAsFlow()
+
     private val _networkStats = MutableStateFlow(Pair(0, 0))
 
     init {
@@ -187,6 +201,26 @@ class ProfileViewModel @Inject constructor(
                 mobileNumber = null,
                 pictureUrl = uri
             )
+        }
+    }
+
+    fun requestLogoutConfirmation() {
+        if (_uiState.value.isLoggingOut) return
+        _uiState.update { it.copy(showLogoutConfirmation = true) }
+    }
+
+    fun dismissLogoutConfirmation() {
+        if (_uiState.value.isLoggingOut) return
+        _uiState.update { it.copy(showLogoutConfirmation = false) }
+    }
+
+    fun confirmLogout() {
+        if (_uiState.value.isLoggingOut) return
+        _uiState.update { it.copy(showLogoutConfirmation = false, isLoggingOut = true) }
+        viewModelScope.launch {
+            authRepository.logout()
+            _uiState.update { it.copy(isLoggingOut = false) }
+            _sideEffect.send(ProfileSideEffect.NavigateToLogin)
         }
     }
 }
