@@ -52,15 +52,19 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.sunflower.pinpic.data.local.entity.Visibility
+import com.sunflower.pinpic.data.remote.dto.UserProfileResponse
 import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.presentation.common.FullScreenPhotoViewer
 import com.sunflower.pinpic.presentation.navigation.Screen
+import com.sunflower.pinpic.presentation.profile.components.FollowListBottomSheet
+import com.sunflower.pinpic.presentation.profile.components.FollowListType
 
 @Composable
 fun OtherUserProfileScreen(
     initialProfile: Screen.OtherUserProfile,
     onBack: () -> Unit,
     onNavigateToMap: (userId: String, username: String) -> Unit = { _, _ -> },
+    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {},
     viewModel: OtherUserProfileViewModel = hiltViewModel()
 ) {
     LaunchedEffect(initialProfile) {
@@ -184,14 +188,22 @@ fun OtherUserProfileScreen(
                         text = "${uiState.followerCount} Followers",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.openFollowList(FollowListType.FOLLOWERS) }
+                            .padding(vertical = 2.dp)
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Text(
                         text = "${uiState.followingCount} Following",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.openFollowList(FollowListType.FOLLOWING) }
+                            .padding(vertical = 2.dp)
                     )
                 }
             }
@@ -420,6 +432,19 @@ fun OtherUserProfileScreen(
             initialPageIndex = selectedPhotoIndex!!,
             onDismissRequest = { selectedPhotoIndex = null },
             onDeletePhoto = {}
+        )
+    }
+
+    if (uiState.followListType != null) {
+        FollowListBottomSheet(
+            title = uiState.followListType!!.title,
+            users = uiState.followListUsers,
+            isLoading = uiState.isFollowListLoading,
+            errorMessage = uiState.followListError,
+            currentUserId = uiState.currentUserId,
+            onDismissRequest = { viewModel.closeFollowList() },
+            onUserClick = onNavigateToUserProfile,
+            onToggleFollow = { user -> viewModel.toggleFollowInList(user) }
         )
     }
 }

@@ -171,4 +171,34 @@ class UserRepositoryImpl @Inject constructor(
             Result.Error(e.message ?: "Unknown error")
         }
     }
+
+    override suspend fun getFollowers(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserProfileResponse>> {
+        return try {
+            val token = dataStoreManager.jwtTokenFlow.firstOrNull()
+                ?: return Result.Error("Not logged in")
+            val response = userApi.getFollowers("Bearer $token", userId)
+            if (response.isSuccessful) {
+                Result.Success(response.body() ?: emptyList())
+            } else {
+                Result.Error("Failed to load followers")
+            }
+        } catch (e: Exception) {
+            Result.Error(e.message ?: "Unknown error")
+        }
+    }
+
+    override suspend fun getFollowings(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserProfileResponse>> {
+        return try {
+            val token = dataStoreManager.jwtTokenFlow.firstOrNull()
+                ?: return Result.Error("Not logged in")
+            val response = userApi.getFollowings("Bearer $token", userId)
+            if (response.isSuccessful) {
+                Result.Success(response.body() ?: emptyList())
+            } else {
+                Result.Error("Failed to load following list")
+            }
+        } catch (e: Exception) {
+            Result.Error(e.message ?: "Unknown error")
+        }
+    }
 }

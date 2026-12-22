@@ -20,4 +20,6 @@ interface UserRepository {
     suspend fun getUserClusters(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserClusterResponse>>
     suspend fun followUser(userId: String): Result<Unit>
     suspend fun unfollowUser(userId: String): Result<Unit>
+    suspend fun getFollowers(userId: String): Result<List<UserProfileResponse>>
+    suspend fun getFollowings(userId: String): Result<List<UserProfileResponse>>
 }
