@@ -34,14 +34,14 @@ class DeviceRepositoryImpl @Inject constructor(
                 bearerToken = bearerToken,
                 request = DeviceRegistrationRequest(
                     device = deviceName,
-                    userId = userId
+                    userId = userId?.toLongOrNull()
                 )
             )
         }
 
         return when (result) {
             is Result.Success -> {
-                val newDeviceId = result.data.deviceId
+                val newDeviceId = result.data.deviceId?.toString()
                 if (!newDeviceId.isNullOrEmpty()) {
                     dataStoreManager.saveDeviceId(newDeviceId)
                 }

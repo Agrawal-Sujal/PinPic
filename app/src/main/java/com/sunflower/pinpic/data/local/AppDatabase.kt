@@ -14,7 +14,7 @@ import com.sunflower.pinpic.data.local.entity.SyncOperationEntity
         ClusterEntity::class,
         SyncOperationEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

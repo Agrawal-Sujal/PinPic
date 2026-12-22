@@ -130,22 +130,15 @@ class LocalPhotoRepository @Inject constructor(
                 val cluster = dao.getClusterById(clusterId) ?: continue
                 val publicCount =
                     dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
-                val friendCount =
-                    dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.FRIENDS)
                 val privateCount =
                     dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
-                val newVisibility = when {
-                    publicCount > 0 -> Visibility.PUBLIC
-                    friendCount > 0 -> Visibility.FRIENDS
-                    else -> Visibility.PRIVATE
-                }
+                val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
                 dao.updateCluster(
                     cluster.copy(
                         visibility = newVisibility,
                         publicPhotoCount = publicCount,
                         privatePhotoCount = privateCount,
-                        friendPhotoCount = friendCount,
-                        photoCount = publicCount + friendCount + privateCount
+                        photoCount = publicCount + privateCount
                     )
                 )
                 clusterOperations.add(

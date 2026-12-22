@@ -59,10 +59,10 @@ interface PhotoDao {
     suspend fun getPhotoById(photoId: Int): PhotoEntity?
 
     @Query("SELECT * FROM photos WHERE globalPhotoId = :globalPhotoId LIMIT 1")
-    suspend fun getPhotoByGlobalPhotoId(globalPhotoId: String): PhotoEntity?
+    suspend fun getPhotoByGlobalPhotoId(globalPhotoId: Long): PhotoEntity?
 
     @Query("DELETE FROM photos WHERE globalPhotoId = :globalPhotoId")
-    suspend fun deletePhotoByGlobalId(globalPhotoId: String): Int
+    suspend fun deletePhotoByGlobalId(globalPhotoId: Long): Int
 
     @Query("DELETE FROM photos WHERE localPhotoId = :photoId")
     suspend fun purgePhotoById(photoId: Int): Int
@@ -74,16 +74,16 @@ interface PhotoDao {
     suspend fun softDeletePhotos(photoIds: List<Int>): Int
 
     @Query("UPDATE photos SET globalPhotoId = :globalPhotoId WHERE localPhotoId = :localPhotoId")
-    suspend fun updatePhotoGlobalId(localPhotoId: Int, globalPhotoId: String)
+    suspend fun updatePhotoGlobalId(localPhotoId: Int, globalPhotoId: Long)
 
     @Query("UPDATE photos SET revision = :rev WHERE globalPhotoId = :globalPhotoId")
-    suspend fun updatePhotoRevision(globalPhotoId: String, rev: Long)
+    suspend fun updatePhotoRevision(globalPhotoId: Long, rev: Long)
 
     @Query("UPDATE clusters SET revision = :rev WHERE globalClusterId = :globalClusterId")
-    suspend fun updateClusterRevision(globalClusterId: String, rev: Long)
+    suspend fun updateClusterRevision(globalClusterId: Long, rev: Long)
 
-    @Query("UPDATE photos SET s3Key = :s3Key WHERE localPhotoId = :localPhotoId")
-    suspend fun updatePhotoS3Key(localPhotoId: Int, s3Key: String)
+    @Query("UPDATE photos SET photoUrl = :photoUrl WHERE localPhotoId = :localPhotoId")
+    suspend fun updatePhotoUrl(localPhotoId: Int, photoUrl: String)
 
     @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt WHERE localPhotoId IN (:photoIds)")
     suspend fun updatePhotosVisibility(photoIds: List<Int>, visibility: Visibility, editedAt: String)
@@ -101,10 +101,10 @@ interface PhotoDao {
     suspend fun getClusterById(clusterId: Int): ClusterEntity?
 
     @Query("SELECT * FROM clusters WHERE globalClusterId = :globalClusterId LIMIT 1")
-    suspend fun getClusterByGlobalClusterId(globalClusterId: String): ClusterEntity?
+    suspend fun getClusterByGlobalClusterId(globalClusterId: Long): ClusterEntity?
 
     @Query("UPDATE clusters SET globalClusterId = :globalClusterId WHERE localClusterId = :localClusterId")
-    suspend fun updateClusterGlobalId(localClusterId: Int, globalClusterId: String)
+    suspend fun updateClusterGlobalId(localClusterId: Int, globalClusterId: Long)
 
     @Delete
     suspend fun deleteClusters(clusters: List<ClusterEntity>)
@@ -136,19 +136,13 @@ interface PhotoDao {
     @Transaction
     suspend fun insertClusterAndPhotos(cluster: ClusterEntity, photos: List<PhotoEntity>): Long {
         val publicCount = photos.count { it.visibility == Visibility.PUBLIC }
-        val friendCount = photos.count { it.visibility == Visibility.FRIENDS }
         val privateCount = photos.count { it.visibility == Visibility.PRIVATE }
-        val visibility = when {
-            publicCount > 0 -> Visibility.PUBLIC
-            friendCount > 0 -> Visibility.FRIENDS
-            else -> Visibility.PRIVATE
-        }
+        val visibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
         val clusterToInsert = cluster.copy(
             photoCount = photos.size,
             visibility = visibility,
             publicPhotoCount = publicCount,
-            privatePhotoCount = privateCount,
-            friendPhotoCount = friendCount
+            privatePhotoCount = privateCount
         )
         val clusterId = insertCluster(clusterToInsert).toInt()
         photos.forEach { 
@@ -189,27 +183,18 @@ interface PhotoDao {
                         cluster.localClusterId,
                         Visibility.PUBLIC
                     )
-                    val friendCount = getPhotoCountForClusterAndVisibility(
-                        cluster.localClusterId,
-                        Visibility.FRIENDS
-                    )
                     val privateCount = getPhotoCountForClusterAndVisibility(
                         cluster.localClusterId,
                         Visibility.PRIVATE
                     )
-                    val visibility = when {
-                        publicCount > 0 -> Visibility.PUBLIC
-                        friendCount > 0 -> Visibility.FRIENDS
-                        else -> Visibility.PRIVATE
-                    }
+                    val visibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
                     clustersToUpdate.add(
                         cluster.copy(
                             photoCount = remainingCount,
                             thumbnailId = newThumbnailId,
                             visibility = visibility,
                             publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount,
-                            friendPhotoCount = friendCount
+                            privatePhotoCount = privateCount
                         )
                     )
                     updatedClusterIds.add(cluster.localClusterId)
@@ -248,21 +233,15 @@ interface PhotoDao {
                         cluster.thumbnailId
                     }
                     val publicCount = getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
-                    val friendCount = getPhotoCountForClusterAndVisibility(clusterId, Visibility.FRIENDS)
                     val privateCount = getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
-                    val visibility = when {
-                        publicCount > 0 -> Visibility.PUBLIC
-                        friendCount > 0 -> Visibility.FRIENDS
-                        else -> Visibility.PRIVATE
-                    }
+                    val visibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
                     updateCluster(
                         cluster.copy(
                             photoCount = remainingCount,
                             thumbnailId = newThumbnailId,
                             visibility = visibility,
                             publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount,
-                            friendPhotoCount = friendCount
+                            privatePhotoCount = privateCount
                         )
                     )
                 }

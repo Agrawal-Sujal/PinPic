@@ -77,12 +77,19 @@ fun OtherUserProfileScreen(
             Photo(
                 localPhotoId = 0,
                 globalPhotoId = p.photoId,
-                userId = p.userId,
+                userId = p.userId.toString(),
                 photoName = p.name ?: "Photo",
                 takenAt = p.takenAt ?: "",
                 editedAt = "",
-                photoUrl = p.downloadUrl ?: "",
-                visibility = if (p.visibility == "FRIENDS") Visibility.FRIENDS else Visibility.PUBLIC
+                photoUrl = p.photoUrl ?: "",
+                remotePhotoUrl = p.photoUrl,
+                isLocationEdited = p.isLocationEdited ?: false,
+                isDateEdited = p.isDateEdited ?: false,
+                originalLatitude = p.originalLatitude,
+                originalLongitude = p.originalLongitude,
+                originalLocationName = p.originalLocationName,
+                originalTakenAt = p.originalTakenAt,
+                visibility = Visibility.PUBLIC
             )
         }
     }
@@ -386,30 +393,13 @@ fun OtherUserProfileScreen(
                                             .background(MaterialTheme.colorScheme.surfaceVariant)
                                             .clickable { selectedPhotoIndex = index }
                                     ) {
-                                        if (!photo.downloadUrl.isNullOrEmpty()) {
+                                        if (!photo.photoUrl.isNullOrEmpty()) {
                                             AsyncImage(
-                                                model = photo.downloadUrl,
+                                                model = photo.photoUrl,
                                                 contentDescription = photo.name,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
-                                        }
-
-                                        // Badge indicating friends-only photo
-                                        if (photo.visibility == "FRIENDS") {
-                                            Surface(
-                                                color = Color.Black.copy(alpha = 0.65f),
-                                                shape = RoundedCornerShape(bottomStart = 6.dp),
-                                                modifier = Modifier.align(Alignment.TopEnd)
-                                            ) {
-                                                Text(
-                                                    text = "Friends",
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                )
-                                            }
                                         }
                                     }
                                 } else {

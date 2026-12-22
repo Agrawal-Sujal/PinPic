@@ -14,6 +14,12 @@ data class InitiateUploadResponse(
 )
 
 @Serializable
+data class PhotoInitiateUploadResponse(
+    val photoUrl: String,
+    val presignedUrl: String
+)
+
+@Serializable
 data class ConfirmUploadRequest(
     val s3Key: String
 )

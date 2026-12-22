@@ -12,9 +12,9 @@ data class UserClusterLocation(
 @Serializable
 data class UserClusterResponse(
     val clusterId: String,
-    val userId: String,
+    val userId: Long,
     val location: UserClusterLocation? = null,
-    val thumbnailPhotoId: String? = null,
+    val thumbnailPhotoId: Long? = null,
     val thumbnailUrl: String? = null,
     val photoCount: Int = 0,
     val visibility: String? = null,

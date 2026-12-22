@@ -26,17 +26,18 @@ class AuthRepositoryImpl @Inject constructor(
 
        return when (result) {
             is Result.Success -> {
+                val userIdStr = result.data.userId?.toString()
                 dataStoreManager.saveAuthInfo(
                     jwt = result.data.jwt,
                     username = result.data.username,
                     email = result.data.emailId,
                     pictureUrl = result.data.profileUrl,
-                    userId = result.data.userId
+                    userId = userIdStr
                 )
                 // If we don't have the device ID, trigger the request to get it and store it in DataStore
                 deviceRepository.getOrRegisterDeviceId(
                     jwtToken = result.data.jwt,
-                    userId = result.data.userId
+                    userId = userIdStr
                 )
                 Result.Success(Unit)
             }
@@ -60,17 +61,18 @@ class AuthRepositoryImpl @Inject constructor(
 
         return when (result) {
             is Result.Success -> {
+                val userIdStr = result.data.userId?.toString()
                 dataStoreManager.saveAuthInfo(
                     jwt = result.data.jwt,
                     username = result.data.username,
                     email = result.data.emailId,
                     pictureUrl = result.data.profileUrl,
-                    userId = result.data.userId
+                    userId = userIdStr
                 )
                 // If we don't have the device ID, trigger the request to get it and store it in DataStore
                 deviceRepository.getOrRegisterDeviceId(
                     jwtToken = result.data.jwt,
-                    userId = result.data.userId
+                    userId = userIdStr
                 )
                 Result.Success(Unit)
             }

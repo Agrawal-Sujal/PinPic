@@ -28,7 +28,7 @@ data class SetUsernameRequest(
 data class AuthResponse(
     val jwt: String = "",
     val username: String? = null,
-    val userId: String = "",
+    val userId: Long? = null,
     val profileUrl: String? = null,
     val emailId: String = ""
 )
