@@ -2,6 +2,7 @@ package com.sunflower.pinpic.di
 
 import com.sunflower.pinpic.data.remote.api.AuthApi
 import com.sunflower.pinpic.data.remote.api.DeviceApi
+import com.sunflower.pinpic.data.remote.api.LocationApi
 import com.sunflower.pinpic.data.remote.api.PhotoApi
 import com.sunflower.pinpic.data.remote.api.S3Api
 import com.sunflower.pinpic.data.remote.api.SyncApi
@@ -92,5 +93,11 @@ object NetworkModule {
     @Singleton
     fun provideSyncApi(@Named("AuthRetrofit") retrofit: Retrofit): SyncApi {
         return retrofit.create(SyncApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideLocationApi(@Named("AuthRetrofit") retrofit: Retrofit): LocationApi {
+        return retrofit.create(LocationApi::class.java)
     }
 }

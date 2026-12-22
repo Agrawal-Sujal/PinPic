@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -31,6 +32,7 @@ class DataStoreManager @Inject constructor(
         val DEVICE_ID = stringPreferencesKey("device_id")
         val LAST_SYNCED_OPERATION_ID = longPreferencesKey("last_synced_operation_id")
         val LAST_SYNCED_REVISION = longPreferencesKey("last_synced_revision")
+        val CLUSTER_RADIUS = intPreferencesKey("cluster_radius")
     }
 
     suspend fun saveAuthInfo(
@@ -141,6 +143,16 @@ class DataStoreManager @Inject constructor(
     suspend fun saveLastSyncedRevision(revision: Long) {
         context.dataStore.edit { prefs ->
             prefs[LAST_SYNCED_REVISION] = revision
+        }
+    }
+
+    val clusterRadiusFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[CLUSTER_RADIUS] ?: 40
+    }
+
+    suspend fun saveClusterRadius(radius: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[CLUSTER_RADIUS] = radius
         }
     }
 }
