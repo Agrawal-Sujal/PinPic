@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.maps.model.LatLng
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
+import com.sunflower.pinpic.data.remote.api.LocationApi
+import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
 import com.sunflower.pinpic.data.repository.LocalPhotoRepository
 import com.sunflower.pinpic.domain.map.BBox
 import com.sunflower.pinpic.domain.map.ClusterNode
@@ -50,7 +52,8 @@ data class MapUiState(
     val visibleNodes: List<ClusterNode> = emptyList(),
     val errorMessage: String? = null,
     var newNodes: Int = 0,
-    val isGeneratingDummies: Boolean = false
+    val isGeneratingDummies: Boolean = false,
+    val clusterRadius: Int = MapClusteringSystem.DEFAULT_CLUSTER_RADIUS
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -59,7 +62,8 @@ class MapViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localPhotoRepository: LocalPhotoRepository,
     private val dataStoreManager: DataStoreManager,
-    private val mapClusteringSystem: MapClusteringSystem
+    private val mapClusteringSystem: MapClusteringSystem,
+    private val locationApi: LocationApi
 ) : ViewModel() {
 
     private val camera = MutableStateFlow<CameraState?>(null)
@@ -71,8 +75,11 @@ class MapViewModel @Inject constructor(
     init {
 
         viewModelScope.launch {
-
-            mapClusteringSystem.build()
+            val savedRadius = MapClusteringSystem.normalizeClusterRadius(
+                dataStoreManager.clusterRadiusFlow.first()
+            )
+            _uiState.update { it.copy(clusterRadius = savedRadius) }
+            mapClusteringSystem.build(savedRadius.toDouble())
             _uiState.update { it.copy(isLoading = false) }
         }
 
@@ -85,6 +92,35 @@ class MapViewModel @Inject constructor(
                 .collect { newNodes ->
                     _uiState.update { it.copy(visibleNodes = newNodes) }
                 }
+        }
+    }
+
+    suspend fun searchLocations(query: String): kotlin.Result<List<LocationSuggestionDto>> {
+        return try {
+            val response = locationApi.searchLocations(query = query, limit = 6)
+            if (response.isSuccessful) {
+                kotlin.Result.success(response.body() ?: emptyList())
+            } else {
+                kotlin.Result.failure(Exception("HTTP ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            kotlin.Result.failure(e)
+        }
+    }
+
+    fun setClusterRadius(radius: Int) {
+        val normalized = MapClusteringSystem.normalizeClusterRadius(radius)
+        if (normalized == _uiState.value.clusterRadius) return
+        _uiState.update { it.copy(clusterRadius = normalized) }
+        viewModelScope.launch {
+            dataStoreManager.saveClusterRadius(normalized)
+            withContext(Dispatchers.Default) {
+                mapClusteringSystem.rebuild(normalized.toDouble())
+            }
+            camera.value?.let { state ->
+                val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
+                _uiState.update { it.copy(visibleNodes = newNodes) }
+            }
         }
     }
 

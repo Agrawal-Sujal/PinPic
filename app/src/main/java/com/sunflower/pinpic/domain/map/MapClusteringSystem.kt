@@ -3,52 +3,48 @@ package com.sunflower.pinpic.domain.map
 import android.util.Log
 import com.sunflower.pinpic.data.repository.LocalPhotoRepository
 import com.sunflower.pinpic.domain.model.Cluster
-import kotlinx.coroutines.Delay
-import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.math.abs
 
 @Singleton
-class MapClusteringSystem @Inject constructor(private val localPhotoRepository: LocalPhotoRepository) {
+class MapClusteringSystem @Inject constructor(
+    private val localPhotoRepository: LocalPhotoRepository
+) {
     private var index: GeoClusterIndex? = null
-    private var extraPhotos = 0
-
+    private var currentRadiusPixels: Double = DEFAULT_CLUSTER_RADIUS.toDouble()
 
     companion object {
-        var EXTRA_PHOTO_LIMIT = 20
+        const val DEFAULT_CLUSTER_RADIUS = 40
+        val CLUSTER_RADIUS_POINTS = listOf(10, 25, 40, 55, 70, 85, 100)
+        val MIN_CLUSTER_RADIUS = CLUSTER_RADIUS_POINTS.first()
+        val MAX_CLUSTER_RADIUS = CLUSTER_RADIUS_POINTS.last()
+        const val CLUSTER_RADIUS_STEP = 15
+
+        fun normalizeClusterRadius(value: Int?): Int {
+            if (value == null) return DEFAULT_CLUSTER_RADIUS
+            return CLUSTER_RADIUS_POINTS.minByOrNull { abs(it - value) } ?: DEFAULT_CLUSTER_RADIUS
+        }
     }
 
-    suspend fun build() {
-        Log.d("MapClusteringSystem", "Build started")
-//        delay(10000.milliseconds)
+    suspend fun build(radiusPixels: Double = currentRadiusPixels) {
+        val normalized = normalizeClusterRadius(radiusPixels.toInt()).toDouble()
+        currentRadiusPixels = normalized
+        Log.d("MapClusteringSystem", "Build started with radiusPixels=$normalized")
         val clusters = localPhotoRepository.getUnMergedCluster()
-
-        index = GeoClusterIndex.build(clusters, minZoom = 0, maxZoom = 21, radiusPixels = 40.0)
+        index = GeoClusterIndex.build(clusters, minZoom = 0, maxZoom = 21, radiusPixels = normalized)
         Log.d("MapClusteringSystem", "Build ended")
-
     }
 
-    suspend fun rebuild() {
-        build()
+    suspend fun rebuild(radiusPixels: Double = currentRadiusPixels) {
+        build(radiusPixels)
     }
 
     suspend fun addClusters(clusters: List<Cluster>) {
         rebuild()
-//        extraPhotos += clusters.size
-//        if (extraPhotos > EXTRA_PHOTO_LIMIT) {
-//            rebuild()
-//            extraPhotos = 0
-//        }
-//        else{
-//            for(cluster in clusters){
-//                index?.addPoint(cluster)
-//            }
-//        }
     }
 
     fun getClusters(bbox: BBox, zoom: Int): List<ClusterNode> {
-        return index!!.getClusters(bbox, zoom)
+        return index?.getClusters(bbox, zoom) ?: emptyList()
     }
-
 }

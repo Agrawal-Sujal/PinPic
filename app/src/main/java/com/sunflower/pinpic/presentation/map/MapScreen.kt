@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -89,7 +90,10 @@ import com.sunflower.pinpic.domain.map.ClusterNode
 import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.presentation.gallery.GalleryContent
 import com.sunflower.pinpic.presentation.gallery.GalleryUiState
+import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
 import com.sunflower.pinpic.presentation.map.components.AddPhotoBottomSheetContent
+import com.sunflower.pinpic.presentation.map.components.ClusterRadiusControl
+import com.sunflower.pinpic.presentation.map.components.LocationSearchBar
 import com.sunflower.pinpic.presentation.map.components.MarkerIconFactory
 import com.sunflower.pinpic.presentation.map.components.PhotoMapMarker
 import kotlinx.coroutines.Dispatchers
@@ -154,6 +158,7 @@ fun MapScreen(
     var expandedLocations by remember { mutableStateOf(emptySet<String>()) }
     var isClusterClick by remember { mutableStateOf(false) }
     var selectedClusterPhotos by remember { mutableStateOf<List<Photo>?>(null) }
+    var searchedLocation by remember { mutableStateOf<LocationSuggestionDto?>(null) }
     var selectedCluster by remember {
         mutableStateOf<com.sunflower.pinpic.domain.model.Cluster?>(
             null
@@ -498,75 +503,91 @@ fun MapScreen(
                         icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
                     )
                 }
-            }
-            Surface(
-                modifier = Modifier
-                    .systemBarsPadding()
-                    .align(Alignment.TopStart)
-                    .padding(top = 24.dp, start = 16.dp)
-                    .size(48.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 4.dp
-            ) {
-                IconButton(onClick = {
-                    if (addPhotoMode != AddPhotoMode.NONE) {
-                        addPhotoMode = AddPhotoMode.NONE
-                        selectedAddPhotoLocation = null
-                        pendingUris = emptyList()
-                    } else {
-                        onBackClick()
+
+                searchedLocation?.let { suggestion ->
+                    val lat = suggestion.latitude
+                    val lng = suggestion.longitude
+                    if (lat != null && lng != null) {
+                        val searchedLatLng = LatLng(lat, lng)
+                        val searchedMarkerState = rememberMarkerState(position = searchedLatLng)
+                        searchedMarkerState.position = searchedLatLng
+                        Marker(
+                            state = searchedMarkerState,
+                            title = suggestion.name.ifBlank { suggestion.displayName ?: "Selected Location" },
+                            snippet = suggestion.displayName,
+                            icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
+                        )
                     }
-                }) {
-                    Icon(
-                        imageVector = if (addPhotoMode != AddPhotoMode.NONE) Icons.Filled.Close else Icons.Filled.ArrowBack,
-                        contentDescription = if (addPhotoMode != AddPhotoMode.NONE) "Cancel" else "Back",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
 
-            var dummyCount by remember { mutableStateOf("10") }
-
-            Surface(
+            Column(
                 modifier = Modifier
                     .systemBarsPadding()
-                    .align(Alignment.TopEnd)
-                    .padding(top = 24.dp, end = 16.dp)
-                    .width(160.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                shadowElevation = 4.dp
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(top = 16.dp, start = 16.dp, end = 16.dp)
             ) {
-                Column(modifier = Modifier.padding(8.dp)) {
-                    OutlinedTextField(
-                        value = dummyCount,
-                        onValueChange = { dummyCount = it },
-                        label = { Text("Points") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            val count = dummyCount.toIntOrNull() ?: 0
-                            if (count > 0) {
-                                viewModel.generateDummyPoints(count)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !uiState.isGeneratingDummies
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        modifier = Modifier.size(46.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 4.dp
                     ) {
-                        if (uiState.isGeneratingDummies) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
+                        IconButton(onClick = {
+                            if (addPhotoMode != AddPhotoMode.NONE) {
+                                addPhotoMode = AddPhotoMode.NONE
+                                selectedAddPhotoLocation = null
+                                pendingUris = emptyList()
+                            } else {
+                                onBackClick()
+                            }
+                        }) {
+                            Icon(
+                                imageVector = if (addPhotoMode != AddPhotoMode.NONE) Icons.Filled.Close else Icons.Filled.ArrowBack,
+                                contentDescription = if (addPhotoMode != AddPhotoMode.NONE) "Cancel" else "Back",
+                                tint = MaterialTheme.colorScheme.primary
                             )
-                        } else {
-                            Text("Build")
                         }
                     }
+
+                    if (addPhotoMode == AddPhotoMode.NONE) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        LocationSearchBar(
+                            onSearch = { query -> viewModel.searchLocations(query) },
+                            onSelectLocation = { suggestion ->
+                                searchedLocation = suggestion
+                                val lat = suggestion.latitude
+                                val lng = suggestion.longitude
+                                if (lat != null && lng != null) {
+                                    coroutineScope.launch {
+                                        cameraPositionState.animate(
+                                            update = CameraUpdateFactory.newLatLngZoom(
+                                                LatLng(lat, lng),
+                                                13f
+                                            ),
+                                            durationMs = 700
+                                        )
+                                    }
+                                }
+                            },
+                            onClear = { searchedLocation = null },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (addPhotoMode == AddPhotoMode.NONE) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ClusterRadiusControl(
+                        radius = uiState.clusterRadius,
+                        onRadiusChange = { viewModel.setClusterRadius(it) },
+                        modifier = Modifier.align(Alignment.End)
+                    )
                 }
             }
 
