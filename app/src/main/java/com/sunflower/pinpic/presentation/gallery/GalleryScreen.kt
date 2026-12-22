@@ -141,6 +141,18 @@ fun GalleryScreen(
             onUpdateVisibility = { photos, visibility ->
                 viewModel.updatePhotosVisibility(photos, visibility)
             },
+            onEditPhoto = { photo, newName, newVisibility, newLocation, newTakenAt, resetLocation, resetDate ->
+                viewModel.editPhotoDetails(
+                    photo = photo,
+                    newName = newName,
+                    newVisibility = newVisibility,
+                    newLocation = newLocation,
+                    newTakenAt = newTakenAt,
+                    resetLocation = resetLocation,
+                    resetDate = resetDate
+                )
+            },
+            onSearchLocations = { query -> viewModel.searchLocations(query) },
             onSelectionModeChange = onSelectionModeChange,
             onImportPhotos = { viewModel.importPhotos(it) },
             onSync = { viewModel.syncPhotos() },
@@ -171,6 +183,16 @@ fun GalleryContent(
     onImportPhotos: ((List<Uri>) -> Unit)? = null,
     onSync: (() -> Unit)? = null,
     onUpdateVisibility: ((List<Photo>, Visibility) -> Unit)? = null,
+    onEditPhoto: ((
+        photo: Photo,
+        newName: String,
+        newVisibility: Visibility,
+        newLocation: com.sunflower.pinpic.domain.model.Location?,
+        newTakenAt: String,
+        resetLocation: Boolean,
+        resetDate: Boolean
+    ) -> Unit)? = null,
+    onSearchLocations: (suspend (String) -> kotlin.Result<List<com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto>>)? = null,
     onSelectionModeChange: ((Boolean) -> Unit)? = null
 ) {
     var selectedPhotoIndex by remember { mutableStateOf<Int?>(null) }
@@ -178,6 +200,7 @@ fun GalleryContent(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showGalleryInfoDialog by remember { mutableStateOf(false) }
     var showVisibilityBottomSheet by remember { mutableStateOf(false) }
+    var photoToEdit by remember { mutableStateOf<Photo?>(null) }
 
     val inSelectionMode = selectedPhotos.isNotEmpty()
     val context = LocalContext.current
@@ -390,9 +413,11 @@ fun GalleryContent(
         }
 
         if (showGalleryInfoDialog && selectedPhotos.size == 1) {
+            val targetPhoto = selectedPhotos.first()
             com.sunflower.pinpic.presentation.common.PhotoInfoDialog(
-                photo = selectedPhotos.first(),
-                onDismissRequest = { showGalleryInfoDialog = false }
+                photo = targetPhoto,
+                onDismissRequest = { showGalleryInfoDialog = false },
+                onEditClick = if (onEditPhoto != null) { { photoToEdit = targetPhoto } } else null
             )
         }
 
@@ -426,6 +451,28 @@ fun GalleryContent(
                 onDeletePhoto = { photo ->
                     onDeletePhotos(listOf(photo))
                     selectedPhotoIndex = null // Dismiss viewer after delete
+                },
+                onEditPhoto = if (onEditPhoto != null) { { photo -> photoToEdit = photo } } else null
+            )
+        }
+
+        if (photoToEdit != null && onEditPhoto != null) {
+            com.sunflower.pinpic.presentation.gallery.components.EditPhotoBottomSheet(
+                photo = photoToEdit!!,
+                onSearchLocations = onSearchLocations ?: { kotlin.Result.success(emptyList()) },
+                onDismissRequest = { photoToEdit = null },
+                onSave = { newName, newVisibility, newLocation, newTakenAt, resetLocation, resetDate ->
+                    onEditPhoto(
+                        photoToEdit!!,
+                        newName,
+                        newVisibility,
+                        newLocation,
+                        newTakenAt,
+                        resetLocation,
+                        resetDate
+                    )
+                    Toast.makeText(context, "Photo details updated", Toast.LENGTH_SHORT).show()
+                    photoToEdit = null
                 }
             )
         }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
@@ -63,7 +64,8 @@ fun FullScreenPhotoViewer(
     photos: List<Photo>,
     initialPageIndex: Int,
     onDismissRequest: () -> Unit,
-    onDeletePhoto: (Photo) -> Unit
+    onDeletePhoto: (Photo) -> Unit,
+    onEditPhoto: ((Photo) -> Unit)? = null
 ) {
     val pagerState = rememberPagerState(
         initialPage = initialPageIndex,
@@ -215,6 +217,11 @@ fun FullScreenPhotoViewer(
                             )
                             Toast.makeText(context, "Saved to device", Toast.LENGTH_SHORT).show()
                         }
+                        if (onEditPhoto != null) {
+                            BottomBarAction(icon = Icons.Outlined.Edit, text = "Edit") {
+                                onEditPhoto(photos[pagerState.currentPage])
+                            }
+                        }
                         BottomBarAction(icon = Icons.Outlined.Delete, text = "Delete") {
                             showDeleteConfirmDialog = true
                         }
@@ -249,9 +256,11 @@ fun FullScreenPhotoViewer(
     }
     
     if (showInfoDialog) {
+        val currentPhoto = photos[pagerState.currentPage]
         PhotoInfoDialog(
-            photo = photos[pagerState.currentPage],
-            onDismissRequest = { showInfoDialog = false }
+            photo = currentPhoto,
+            onDismissRequest = { showInfoDialog = false },
+            onEditClick = if (onEditPhoto != null) { { onEditPhoto(currentPhoto) } } else null
         )
     }
 }
