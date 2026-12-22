@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
@@ -46,6 +48,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import com.sunflower.pinpic.presentation.events.EventsScreen
+import com.sunflower.pinpic.presentation.events.StoryScreen
 import com.sunflower.pinpic.presentation.gallery.GalleryScreen
 import com.sunflower.pinpic.presentation.map.MapScreen
 import com.sunflower.pinpic.presentation.map.OtherUserMapScreen
@@ -58,6 +62,7 @@ import com.sunflower.pinpic.presentation.settings.SettingsScreen
 sealed class MainTab(val icon: ImageVector, val filledIcon: ImageVector, val label: String) {
     data object Map : MainTab(Icons.Outlined.LocationOn, Icons.Filled.LocationOn, "Map")
     data object Gallery : MainTab(Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary, "Gallery")
+    data object Events : MainTab(Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome, "Events")
     data object Search : MainTab(Icons.Outlined.Search, Icons.Filled.Search, "Search")
     data object Chat : MainTab(Icons.Outlined.Chat, Icons.Filled.Chat, "Chat")
     data object Profile : MainTab(Icons.Outlined.Person, Icons.Filled.Person, "Profile")
@@ -91,6 +96,19 @@ fun MainScreen(
                 entry<MainTab.Gallery> {
                     GalleryScreen(
                         onSelectionModeChange = { isGallerySelectionMode = it }
+                    )
+                }
+                entry<MainTab.Events> {
+                    EventsScreen(
+                        onOpenStory = { collectionId ->
+                            backStack.add(Screen.Story(collectionId))
+                        }
+                    )
+                }
+                entry<Screen.Story> { screen ->
+                    StoryScreen(
+                        collectionId = screen.collectionId,
+                        onBack = { backStack.removeLastOrNull() }
                     )
                 }
                 entry<MainTab.Search> {
@@ -238,6 +256,11 @@ fun CustomFloatingBottomNavigation(
                 tab = MainTab.Gallery,
                 isSelected = currentTab == MainTab.Gallery,
                 onClick = { onTabSelected(MainTab.Gallery) }
+            )
+            BottomNavItem(
+                tab = MainTab.Events,
+                isSelected = currentTab == MainTab.Events,
+                onClick = { onTabSelected(MainTab.Events) }
             )
             BottomNavItem(
                 tab = MainTab.Search,
