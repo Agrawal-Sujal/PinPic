@@ -12,7 +12,6 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import com.sunflower.pinpic.common.ImageUtils
 import com.sunflower.pinpic.data.local.dao.PhotoDao
 import com.sunflower.pinpic.data.local.dao.SyncOperationDao
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
@@ -211,29 +210,11 @@ class SyncWorker @AssistedInject constructor(
                         var photoUrl = photo.photoUrl
                         var previewPhotoUrl = photo.previewPhotoUrl
                         var thumbnailPhotoUrl = photo.thumbnailPhotoUrl
-                        var previewUri = photo.previewPhotoUri
-                        var thumbnailUri = photo.lowerResolutionPhotoUri
-                        var previewSize: Long? = previewUri?.let { File(it).takeIf(File::exists)?.length() }
-                        var thumbnailSize: Long? = thumbnailUri?.let { File(it).takeIf(File::exists)?.length() }
+                        val previewUri = photo.previewPhotoUri
+                        val thumbnailUri = photo.lowerResolutionPhotoUri
+                        val previewSize: Long? = previewUri?.let { File(it).takeIf(File::exists)?.length() }
+                        val thumbnailSize: Long? = thumbnailUri?.let { File(it).takeIf(File::exists)?.length() }
                         val originalSize: Long? = File(photo.photoUri).takeIf(File::exists)?.length()
-
-                        // Ensure local compressed variants exist before uploading
-                        if (previewUri.isNullOrBlank() || thumbnailUri.isNullOrBlank() ||
-                            !File(previewUri).exists() || !File(thumbnailUri).exists()
-                        ) {
-                            val generated = ImageUtils.generateVariants(
-                                context = applicationContext,
-                                originalUriString = photo.photoUri,
-                                photoKey = "${localId}_${photo.photoUri.hashCode()}"
-                            )
-                            if (generated != null) {
-                                previewUri = generated.previewPath
-                                thumbnailUri = generated.thumbnailPath
-                                previewSize = generated.previewSizeBytes
-                                thumbnailSize = generated.thumbnailSizeBytes
-                                photoDao.updateVariantUris(localId, previewUri, thumbnailUri)
-                            }
-                        }
 
                         if (photoUrl.isNullOrBlank()) {
                             try {
@@ -682,21 +663,6 @@ class SyncWorker @AssistedInject constructor(
                                 if (imageDownloader.downloadPhotoToFile(url, thumbnailFile) && thumbnailFile.exists()) {
                                     localThumbnailPath = thumbnailFile.absolutePath
                                 }
-                            }
-
-                            // If remote variants were missing (legacy photo), generate locally from original
-                            if ((localPreviewPath == null || localThumbnailPath == null) && destFile.exists()) {
-                                try {
-                                    val generated = ImageUtils.generateVariants(
-                                        context = applicationContext,
-                                        originalUriString = destFile.absolutePath,
-                                        photoKey = "pull_${globalPhotoId}"
-                                    )
-                                    if (generated != null) {
-                                        if (localPreviewPath == null) localPreviewPath = generated.previewPath
-                                        if (localThumbnailPath == null) localThumbnailPath = generated.thumbnailPath
-                                    }
-                                } catch (_: Exception) {}
                             }
 
                             val currentDateStr = defaultDateFormatter.format(Date())

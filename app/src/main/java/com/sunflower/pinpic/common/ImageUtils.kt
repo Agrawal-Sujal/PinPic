@@ -222,14 +222,4 @@ object ImageUtils {
             if (decoded != null && !decoded.isRecycled) decoded.recycle()
         }
     }
-
-    suspend fun generateAndSaveThumbnail(
-        context: Context,
-        originalUriString: String,
-        photoId: Long? = null,
-        photoUrl: String? = null
-    ): String? {
-        val key = "${photoId ?: System.currentTimeMillis()}_${originalUriString.hashCode()}"
-        return generateVariants(context, originalUriString, key)?.thumbnailPath
-    }
 }
