@@ -209,6 +209,32 @@ class SyncWorker @AssistedInject constructor(
                         }
 
                         var photoUrl = photo.photoUrl
+                        var previewPhotoUrl = photo.previewPhotoUrl
+                        var thumbnailPhotoUrl = photo.thumbnailPhotoUrl
+                        var previewUri = photo.previewPhotoUri
+                        var thumbnailUri = photo.lowerResolutionPhotoUri
+                        var previewSize: Long? = previewUri?.let { File(it).takeIf(File::exists)?.length() }
+                        var thumbnailSize: Long? = thumbnailUri?.let { File(it).takeIf(File::exists)?.length() }
+                        val originalSize: Long? = File(photo.photoUri).takeIf(File::exists)?.length()
+
+                        // Ensure local compressed variants exist before uploading
+                        if (previewUri.isNullOrBlank() || thumbnailUri.isNullOrBlank() ||
+                            !File(previewUri).exists() || !File(thumbnailUri).exists()
+                        ) {
+                            val generated = ImageUtils.generateVariants(
+                                context = applicationContext,
+                                originalUriString = photo.photoUri,
+                                photoKey = "${localId}_${photo.photoUri.hashCode()}"
+                            )
+                            if (generated != null) {
+                                previewUri = generated.previewPath
+                                thumbnailUri = generated.thumbnailPath
+                                previewSize = generated.previewSizeBytes
+                                thumbnailSize = generated.thumbnailSizeBytes
+                                photoDao.updateVariantUris(localId, previewUri, thumbnailUri)
+                            }
+                        }
+
                         if (photoUrl.isNullOrBlank()) {
                             try {
                                 Log.d(TAG, "Initiating S3 upload for photo localId=$localId, name=${photo.photoName}")
@@ -231,8 +257,39 @@ class SyncWorker @AssistedInject constructor(
                                     continue
                                 }
 
+                                if (!uploadInfo.previewPresignedUrl.isNullOrBlank() && !previewUri.isNullOrBlank()) {
+                                    val previewUploaded = imageUploader.uploadPhotoToPresignedUrl(
+                                        uploadInfo.previewPresignedUrl,
+                                        Uri.fromFile(File(previewUri)),
+                                        overrideMimeType = "image/webp"
+                                    )
+                                    if (previewUploaded) {
+                                        previewPhotoUrl = uploadInfo.previewUrl
+                                    } else {
+                                        Log.w(TAG, "Failed to upload preview variant for photo $localId")
+                                    }
+                                }
+
+                                if (!uploadInfo.thumbnailPresignedUrl.isNullOrBlank() && !thumbnailUri.isNullOrBlank()) {
+                                    val thumbUploaded = imageUploader.uploadPhotoToPresignedUrl(
+                                        uploadInfo.thumbnailPresignedUrl,
+                                        Uri.fromFile(File(thumbnailUri)),
+                                        overrideMimeType = "image/webp"
+                                    )
+                                    if (thumbUploaded) {
+                                        thumbnailPhotoUrl = uploadInfo.thumbnailUrl
+                                    } else {
+                                        Log.w(TAG, "Failed to upload thumbnail variant for photo $localId")
+                                    }
+                                }
+
                                 photoUrl = uploadInfo.photoUrl
-                                photoDao.updatePhotoUrl(photo.localPhotoId, photoUrl)
+                                photoDao.updateRemoteVariantUrls(
+                                    photo.localPhotoId,
+                                    photoUrl,
+                                    previewPhotoUrl,
+                                    thumbnailPhotoUrl
+                                )
                                 Log.d(TAG, "S3 upload successful for photo $localId, photoUrl=$photoUrl")
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error during S3 upload for photo $localId", e)
@@ -251,6 +308,8 @@ class SyncWorker @AssistedInject constructor(
                                 globalClusterId = clusterGlobalId,
                                 name = photo.photoName,
                                 photoUrl = photoUrl,
+                                previewUrl = previewPhotoUrl,
+                                thumbnailUrl = thumbnailPhotoUrl,
                                 takenAt = photo.takenAt,
                                 editedAt = photo.editedAt,
                                 location = photo.location?.let {
@@ -269,6 +328,9 @@ class SyncWorker @AssistedInject constructor(
                                 clearLocation = photo.location == null && photo.isLocationEdited,
                                 clearCluster = photo.clusterId == null,
                                 visibility = photo.visibility.name,
+                                size = originalSize,
+                                previewSize = previewSize,
+                                thumbnailSize = thumbnailSize,
                                 isDeleted = false
                             )
                         )
@@ -438,6 +500,12 @@ class SyncWorker @AssistedInject constructor(
                 if (f.exists()) f.delete()
             } catch (_: Exception) {}
         }
+        photo?.previewPhotoUri?.let { prevStr ->
+            try {
+                val f = File(prevStr)
+                if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+        }
         photo?.lowerResolutionPhotoUri?.let { thumbStr ->
             try {
                 val f = File(thumbStr)
@@ -574,6 +642,8 @@ class SyncWorker @AssistedInject constructor(
                                 photoName = p.name ?: existing.photoName,
                                 clusterId = clusterLocalId ?: existing.clusterId,
                                 photoUrl = p.photoUrl ?: existing.photoUrl,
+                                previewPhotoUrl = p.previewUrl ?: existing.previewPhotoUrl,
+                                thumbnailPhotoUrl = p.thumbnailUrl ?: existing.thumbnailPhotoUrl,
                                 takenAt = p.takenAt ?: existing.takenAt,
                                 editedAt = p.editedAt ?: existing.editedAt,
                                 location = pulledLocation ?: existing.location,
@@ -588,13 +658,45 @@ class SyncWorker @AssistedInject constructor(
                             )
                             photoDao.updatePhoto(updated)
                         } else {
-                            // New photo from another device: download image binary from permanent public photoUrl
+                            // New photo from another device: download all 3 variants from S3
                             val safeName = (p.name ?: "photo").replace("[^a-zA-Z0-9._-]".toRegex(), "_")
                             val fileName = "PinPic-Pull-$globalPhotoId-$safeName.jpg"
                             val destFile = File(picturesDir, fileName)
 
+                            val previewsDir = File(applicationContext.filesDir, "previews").apply { mkdirs() }
+                            val thumbnailsDir = File(applicationContext.filesDir, "thumbnails").apply { mkdirs() }
+                            val previewFile = File(previewsDir, "prev_pull_${globalPhotoId}.webp")
+                            val thumbnailFile = File(thumbnailsDir, "thumb_pull_${globalPhotoId}.webp")
+
                             p.photoUrl?.let { url ->
                                 imageDownloader.downloadPhotoToFile(url, destFile)
+                            }
+                            var localPreviewPath: String? = null
+                            p.previewUrl?.let { url ->
+                                if (imageDownloader.downloadPhotoToFile(url, previewFile) && previewFile.exists()) {
+                                    localPreviewPath = previewFile.absolutePath
+                                }
+                            }
+                            var localThumbnailPath: String? = null
+                            p.thumbnailUrl?.let { url ->
+                                if (imageDownloader.downloadPhotoToFile(url, thumbnailFile) && thumbnailFile.exists()) {
+                                    localThumbnailPath = thumbnailFile.absolutePath
+                                }
+                            }
+
+                            // If remote variants were missing (legacy photo), generate locally from original
+                            if ((localPreviewPath == null || localThumbnailPath == null) && destFile.exists()) {
+                                try {
+                                    val generated = ImageUtils.generateVariants(
+                                        context = applicationContext,
+                                        originalUriString = destFile.absolutePath,
+                                        photoKey = "pull_${globalPhotoId}"
+                                    )
+                                    if (generated != null) {
+                                        if (localPreviewPath == null) localPreviewPath = generated.previewPath
+                                        if (localThumbnailPath == null) localThumbnailPath = generated.thumbnailPath
+                                    }
+                                } catch (_: Exception) {}
                             }
 
                             val currentDateStr = defaultDateFormatter.format(Date())
@@ -602,7 +704,11 @@ class SyncWorker @AssistedInject constructor(
                                 globalPhotoId = globalPhotoId,
                                 photoName = p.name ?: "Untitled",
                                 photoUri = destFile.absolutePath,
+                                previewPhotoUri = localPreviewPath,
+                                lowerResolutionPhotoUri = localThumbnailPath,
                                 photoUrl = p.photoUrl,
+                                previewPhotoUrl = p.previewUrl,
+                                thumbnailPhotoUrl = p.thumbnailUrl,
                                 takenAt = p.takenAt ?: currentDateStr,
                                 editedAt = p.editedAt ?: currentDateStr,
                                 location = pulledLocation,
@@ -618,16 +724,7 @@ class SyncWorker @AssistedInject constructor(
                                 revision = p.revision
                             )
 
-                            val insertedId = photoDao.insertPhoto(newPhoto).toInt()
-                            if (destFile.exists()) {
-                                try {
-                                    ImageUtils.generateAndSaveThumbnail(
-                                        context = applicationContext,
-                                        originalUriString = destFile.absolutePath,
-                                        photoId = insertedId.toLong()
-                                    )
-                                } catch (_: Exception) {}
-                            }
+                            photoDao.insertPhoto(newPhoto)
                         }
                     }
                 } catch (e: Exception) {

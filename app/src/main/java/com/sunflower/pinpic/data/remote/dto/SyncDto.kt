@@ -30,6 +30,8 @@ data class PhotoSyncDto(
     val globalClusterId: Long? = null,
     val name: String? = null,
     val photoUrl: String? = null,
+    val previewUrl: String? = null,
+    val thumbnailUrl: String? = null,
     val takenAt: String? = null,
     val editedAt: String? = null,
     val location: LocationSyncDto? = null,
@@ -43,6 +45,8 @@ data class PhotoSyncDto(
     val clearCluster: Boolean? = null,
     val visibility: String? = null,
     val size: Long? = null,
+    val previewSize: Long? = null,
+    val thumbnailSize: Long? = null,
     val isDeleted: Boolean? = false,
     val revision: Long? = null
 )
@@ -56,6 +60,8 @@ data class PhotoDeltaDto(
     val clusterId: Long? = null,
     val name: String? = null,
     val photoUrl: String? = null,
+    val previewUrl: String? = null,
+    val thumbnailUrl: String? = null,
     val takenAt: String? = null,
     val editedAt: String? = null,
     val location: LocationSyncDto? = null,
@@ -66,7 +72,9 @@ data class PhotoDeltaDto(
     val originalLocationName: String? = null,
     val originalTakenAt: String? = null,
     val visibility: String? = null,
-    val size: Long? = null
+    val size: Long? = null,
+    val previewSize: Long? = null,
+    val thumbnailSize: Long? = null
 )
 
 @Serializable

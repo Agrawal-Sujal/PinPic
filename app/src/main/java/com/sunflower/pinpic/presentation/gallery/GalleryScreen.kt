@@ -598,7 +598,15 @@ fun GalleryPhotoItem(
                 onLongClick = onLongClick
             )
     ) {
-        val model = File(photo.photoUrl)
+        val model = remember(photo.previewPhotoUrl, photo.lowerResolutionPhotoUrl, photo.photoUrl) {
+            val preview = photo.previewPhotoUrl?.takeIf { it.isNotBlank() }?.let { File(it) }
+            if (preview != null && preview.exists()) {
+                preview
+            } else {
+                val thumb = photo.lowerResolutionPhotoUrl?.takeIf { it.isNotBlank() }?.let { File(it) }
+                if (thumb != null && thumb.exists()) thumb else File(photo.photoUrl)
+            }
+        }
 
         AsyncImage(
             model = model,

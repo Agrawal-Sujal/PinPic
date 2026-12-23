@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
+import com.sunflower.pinpic.common.ImageUtils
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.domain.map.MapClusteringSystem
 import com.sunflower.pinpic.domain.model.Cluster
@@ -62,6 +63,17 @@ class ImportPhotosUseCase @Inject constructor(
                     }
                 }
 
+                // 2b. Generate compressed Preview (<=1080px WebP) and Thumbnail (<=256px WebP) in one chained pass
+                val variants = if (destFile.exists()) {
+                    ImageUtils.generateVariants(
+                        context = context,
+                        originalUriString = destFile.absolutePath,
+                        photoKey = fileName
+                    )
+                } else {
+                    null
+                }
+
                 // 3. Store location and info
                 val location = if (info.latitude != null && info.longitude != null) {
                     Location(
@@ -81,7 +93,9 @@ class ImportPhotosUseCase @Inject constructor(
                     takenAt = currentDateStr,
                     editedAt = currentDateStr,
                     location = location,
-                    photoUrl = destFile.absolutePath
+                    photoUrl = destFile.absolutePath,
+                    previewPhotoUrl = variants?.previewPath,
+                    lowerResolutionPhotoUrl = variants?.thumbnailPath
                 )
 
                 // 4. Store in repository

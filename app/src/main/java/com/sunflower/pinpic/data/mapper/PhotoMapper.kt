@@ -45,7 +45,10 @@ fun Photo.toEntity(): PhotoEntity {
         originalTakenAt = originalTakenAt,
         visibility = visibility,
         photoUri = photoUrl, // assuming photoUrl in domain maps to photoUri in entity
-        lowerResolutionPhotoUri = lowerResolutionPhotoUrl
+        previewPhotoUri = previewPhotoUrl,
+        lowerResolutionPhotoUri = lowerResolutionPhotoUrl,
+        previewPhotoUrl = remotePreviewPhotoUrl,
+        thumbnailPhotoUrl = remoteThumbnailPhotoUrl
     )
 }
 
@@ -68,8 +71,11 @@ fun PhotoEntity.toDomain(): Photo {
         originalTakenAt = originalTakenAt,
         visibility = visibility,
         photoUrl = photoUri,
+        previewPhotoUrl = previewPhotoUri,
         lowerResolutionPhotoUrl = lowerResolutionPhotoUri,
-        remotePhotoUrl = photoUrl
+        remotePhotoUrl = photoUrl,
+        remotePreviewPhotoUrl = previewPhotoUrl,
+        remoteThumbnailPhotoUrl = thumbnailPhotoUrl
     )
 }
 

@@ -30,7 +30,10 @@ data class PhotoEntity(
     val originalTakenAt: String? = null,
     val visibility: Visibility = Visibility.PRIVATE,
     val photoUri: String,
+    val previewPhotoUri: String? = null,
     val lowerResolutionPhotoUri: String? = null,
+    val previewPhotoUrl: String? = null,
+    val thumbnailPhotoUrl: String? = null,
     val isDeleted: Boolean = false,
     val revision: Long = 0L
 )

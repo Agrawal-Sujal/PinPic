@@ -49,9 +49,9 @@ fun SelectedPhotoBottomCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
-            // Thumbnail
+            // Preview thumbnail
             AsyncImage(
-                model = photo.photoUrl,
+                model = photo.effectivePreview,
                 contentDescription = "Photo thumbnail",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

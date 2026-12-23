@@ -74,7 +74,6 @@ fun PhotoMapMarker(
     onClick: () -> Unit,
     color: Color = MaterialTheme.colorScheme.secondary
 ) {
-    Log.d("PhotoMapMarker", node.thumbnailUrl.toString())
     val painter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(LocalContext.current)
             .data(node.thumbnailUrl)

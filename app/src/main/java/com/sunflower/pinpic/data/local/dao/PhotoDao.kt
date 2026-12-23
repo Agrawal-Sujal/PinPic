@@ -85,6 +85,24 @@ interface PhotoDao {
     @Query("UPDATE photos SET photoUrl = :photoUrl WHERE localPhotoId = :localPhotoId")
     suspend fun updatePhotoUrl(localPhotoId: Int, photoUrl: String)
 
+    @Query("UPDATE photos SET photoUrl = :photoUrl, previewPhotoUrl = :previewPhotoUrl, thumbnailPhotoUrl = :thumbnailPhotoUrl WHERE localPhotoId = :localPhotoId")
+    suspend fun updateRemoteVariantUrls(
+        localPhotoId: Int,
+        photoUrl: String,
+        previewPhotoUrl: String?,
+        thumbnailPhotoUrl: String?
+    )
+
+    @Query("UPDATE photos SET previewPhotoUri = :previewUri, lowerResolutionPhotoUri = :thumbnailUri WHERE localPhotoId = :localPhotoId")
+    suspend fun updateVariantUris(
+        localPhotoId: Int,
+        previewUri: String?,
+        thumbnailUri: String?
+    )
+
+    @Query("SELECT * FROM photos WHERE isDeleted = 0 AND (previewPhotoUri IS NULL OR previewPhotoUri = '' OR lowerResolutionPhotoUri IS NULL OR lowerResolutionPhotoUri = '')")
+    suspend fun getPhotosMissingVariants(): List<PhotoEntity>
+
     @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt WHERE localPhotoId IN (:photoIds)")
     suspend fun updatePhotosVisibility(photoIds: List<Int>, visibility: Visibility, editedAt: String)
 
