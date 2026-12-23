@@ -10,6 +10,8 @@ data class UserPhotoResponse(
     val location: UserClusterLocation? = null,
     val name: String? = null,
     val photoUrl: String? = null,
+    val previewUrl: String? = null,
+    val thumbnailUrl: String? = null,
     val visibility: String? = null,
     val takenAt: String? = null,
     val isLocationEdited: Boolean? = null,

@@ -16,7 +16,11 @@ data class InitiateUploadResponse(
 @Serializable
 data class PhotoInitiateUploadResponse(
     val photoUrl: String,
-    val presignedUrl: String
+    val presignedUrl: String,
+    val previewUrl: String? = null,
+    val previewPresignedUrl: String? = null,
+    val thumbnailUrl: String? = null,
+    val thumbnailPresignedUrl: String? = null
 )
 
 @Serializable

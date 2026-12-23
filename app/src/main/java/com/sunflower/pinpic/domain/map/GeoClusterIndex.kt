@@ -103,7 +103,7 @@ class GeoClusterIndex private constructor(
             count = count,
             zoom = maxZoom + 1,
             pointId = point.localClusterId.toString(),
-            thumbnailUrl = point.thumbnail?.photoUrl
+            thumbnailUrl = point.thumbnail?.effectiveThumbnail
         )
         nodesById[id] = leaf
 
@@ -156,7 +156,7 @@ class GeoClusterIndex private constructor(
                     pointId = p.localClusterId.toString(),
                     childIds = null,
                     zoom = maxZoom + 1, // leaves are always "visible" as themselves at max zoom
-                    thumbnailUrl = p.thumbnail?.photoUrl
+                    thumbnailUrl = p.thumbnail?.effectiveThumbnail
                 )
             }
 

@@ -21,15 +21,20 @@ class ImageUploader @Inject constructor(
 
     suspend fun uploadPhotoToPresignedUrl(
         presignedUrl: String,
-        imageUri: Uri
+        imageUri: Uri,
+        overrideMimeType: String? = null
     ): Boolean {
         return withContext(Dispatchers.IO) {
             try {
                 // 1. Resolve MIME type (must match what was signed on the server)
-                val mimeType = try {
-                    context.contentResolver.getType(imageUri) ?: "image/jpeg"
+                val mimeType = overrideMimeType ?: try {
+                    context.contentResolver.getType(imageUri)
                 } catch (_: Exception) {
-                    "image/jpeg"
+                    null
+                } ?: when {
+                    imageUri.toString().lowercase().endsWith(".webp") -> "image/webp"
+                    imageUri.toString().lowercase().endsWith(".png") -> "image/png"
+                    else -> "image/jpeg"
                 }
                 val mediaType = mimeType.toMediaTypeOrNull()
 

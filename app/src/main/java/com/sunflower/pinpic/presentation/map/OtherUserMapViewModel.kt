@@ -101,7 +101,11 @@ class OtherUserMapViewModel @Inject constructor(
                     takenAt = p.takenAt ?: "",
                     editedAt = "",
                     photoUrl = p.photoUrl ?: "",
+                    previewPhotoUrl = p.previewUrl,
+                    lowerResolutionPhotoUrl = p.thumbnailUrl,
                     remotePhotoUrl = p.photoUrl,
+                    remotePreviewPhotoUrl = p.previewUrl,
+                    remoteThumbnailPhotoUrl = p.thumbnailUrl,
                     isLocationEdited = p.isLocationEdited ?: false,
                     isDateEdited = p.isDateEdited ?: false,
                     originalLatitude = p.originalLatitude,
@@ -136,7 +140,8 @@ class OtherUserMapViewModel @Inject constructor(
                     photoName = "Thumbnail",
                     takenAt = "",
                     editedAt = "",
-                    photoUrl = dto.thumbnailUrl ?: domainPhotos.firstOrNull()?.photoUrl ?: ""
+                    photoUrl = dto.thumbnailUrl ?: domainPhotos.firstOrNull()?.effectiveThumbnail ?: "",
+                    lowerResolutionPhotoUrl = dto.thumbnailUrl ?: domainPhotos.firstOrNull()?.lowerResolutionPhotoUrl
                 ),
                 photoCount = if (dto.photoCount > 0) dto.photoCount else domainPhotos.size,
                 photos = domainPhotos,

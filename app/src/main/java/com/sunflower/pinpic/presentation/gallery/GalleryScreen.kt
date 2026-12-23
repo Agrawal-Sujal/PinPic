@@ -598,7 +598,7 @@ fun GalleryPhotoItem(
                 onLongClick = onLongClick
             )
     ) {
-        val model = File(photo.photoUrl)
+        val model = File(photo.effectivePreview)
 
         AsyncImage(
             model = model,

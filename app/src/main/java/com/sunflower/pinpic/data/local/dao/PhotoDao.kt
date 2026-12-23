@@ -82,8 +82,13 @@ interface PhotoDao {
     @Query("UPDATE clusters SET revision = :rev WHERE globalClusterId = :globalClusterId")
     suspend fun updateClusterRevision(globalClusterId: Long, rev: Long)
 
-    @Query("UPDATE photos SET photoUrl = :photoUrl WHERE localPhotoId = :localPhotoId")
-    suspend fun updatePhotoUrl(localPhotoId: Int, photoUrl: String)
+    @Query("UPDATE photos SET photoUrl = :photoUrl, previewPhotoUrl = :previewPhotoUrl, thumbnailPhotoUrl = :thumbnailPhotoUrl WHERE localPhotoId = :localPhotoId")
+    suspend fun updateRemoteVariantUrls(
+        localPhotoId: Int,
+        photoUrl: String,
+        previewPhotoUrl: String?,
+        thumbnailPhotoUrl: String?
+    )
 
     @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt WHERE localPhotoId IN (:photoIds)")
     suspend fun updatePhotosVisibility(photoIds: List<Int>, visibility: Visibility, editedAt: String)
