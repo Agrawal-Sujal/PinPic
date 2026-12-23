@@ -4,11 +4,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.dao.PhotoDao
-import com.sunflower.pinpic.data.local.dao.SyncOperationDao
-import com.sunflower.pinpic.data.local.entity.EntityType
-import com.sunflower.pinpic.data.local.entity.Operations
-import com.sunflower.pinpic.data.local.entity.Status
-import com.sunflower.pinpic.data.local.entity.SyncOperationEntity
+import com.sunflower.pinpic.data.local.entity.SyncStatus
 import com.sunflower.pinpic.data.local.entity.Visibility
 import com.sunflower.pinpic.data.mapper.toDomain
 import com.sunflower.pinpic.data.mapper.toEntity
@@ -24,7 +20,6 @@ import javax.inject.Inject
 
 class LocalPhotoRepository @Inject constructor(
     private val dao: PhotoDao,
-    private val syncOperationDao: SyncOperationDao,
     private val syncScheduler: SyncScheduler
 ) : PhotoRepository {
 
@@ -63,35 +58,31 @@ class LocalPhotoRepository @Inject constructor(
 
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun savePhoto(photo: Photo): Int {
-        val id = dao.insertPhoto(photo.toEntity()).toInt()
-        val now = Instant.now().toString()
-        syncOperationDao.insertOperation(
-            SyncOperationEntity(
-                entityType = EntityType.PHOTOS,
-                entityId = id.toString(),
-                operation = Operations.ADD,
-                status = Status.PENDING,
-                createdAt = now
+        val globalClusterId = photo.clusterId?.let { dao.getClusterById(it)?.globalClusterId }
+        val id = dao.insertPhoto(
+            photo.toEntity().copy(
+                globalClusterId = globalClusterId,
+                localVersion = 1L,
+                syncStatus = SyncStatus.PENDING
             )
-        )
+        ).toInt()
         syncScheduler.scheduleSync()
         return id
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun savePhotos(photos: List<Photo>): List<Int> {
-        val ids = photos.map { dao.insertPhoto(it.toEntity()).toInt() }
-        val now = Instant.now().toString()
-        val operations = ids.map { id ->
-            SyncOperationEntity(
-                entityType = EntityType.PHOTOS,
-                entityId = id.toString(),
-                operation = Operations.ADD,
-                status = Status.PENDING,
-                createdAt = now
-            )
+        val clusterGlobalIds = photos.mapNotNull { it.clusterId }.distinct()
+            .associateWith { dao.getClusterById(it)?.globalClusterId }
+        val ids = photos.map { photo ->
+            dao.insertPhoto(
+                photo.toEntity().copy(
+                    globalClusterId = photo.clusterId?.let { clusterGlobalIds[it] },
+                    localVersion = 1L,
+                    syncStatus = SyncStatus.PENDING
+                )
+            ).toInt()
         }
-        syncOperationDao.insertOperations(operations)
         syncScheduler.scheduleSync()
         return ids
     }
@@ -99,15 +90,23 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updatePhoto(photo: Photo): Boolean {
         return try {
-            dao.updatePhoto(photo.toEntity())
-            val now = Instant.now().toString()
-            syncOperationDao.insertOperation(
-                SyncOperationEntity(
-                    entityType = EntityType.PHOTOS,
-                    entityId = photo.localPhotoId.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
+            val existing = dao.getPhotoById(photo.localPhotoId) ?: return false
+            val incoming = photo.toEntity()
+            val resolvedGlobalClusterId = incoming.clusterId?.let {
+                dao.getClusterById(it)?.globalClusterId
+            }
+            dao.updatePhoto(
+                incoming.copy(
+                    globalPhotoId = incoming.globalPhotoId ?: existing.globalPhotoId,
+                    globalClusterId = resolvedGlobalClusterId ?: existing.globalClusterId,
+                    photoUrl = incoming.photoUrl ?: existing.photoUrl,
+                    previewPhotoUrl = incoming.previewPhotoUrl ?: existing.previewPhotoUrl,
+                    thumbnailPhotoUrl = incoming.thumbnailPhotoUrl ?: existing.thumbnailPhotoUrl,
+                    clearLocation = existing.clearLocation,
+                    clearCluster = existing.clearCluster,
+                    revision = existing.revision,
+                    localVersion = existing.localVersion + 1L,
+                    syncStatus = SyncStatus.PENDING
                 )
             )
             syncScheduler.scheduleSync()
@@ -126,7 +125,6 @@ class LocalPhotoRepository @Inject constructor(
             dao.updatePhotosVisibility(photoIds, visibility, now)
 
             val affectedClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
-            val clusterOperations = mutableListOf<SyncOperationEntity>()
             for (clusterId in affectedClusterIds) {
                 val cluster = dao.getClusterById(clusterId) ?: continue
                 val publicCount =
@@ -139,30 +137,13 @@ class LocalPhotoRepository @Inject constructor(
                         visibility = newVisibility,
                         publicPhotoCount = publicCount,
                         privatePhotoCount = privateCount,
-                        photoCount = publicCount + privateCount
-                    )
-                )
-                clusterOperations.add(
-                    SyncOperationEntity(
-                        entityType = EntityType.CLUSTER,
-                        entityId = clusterId.toString(),
-                        operation = Operations.UPDATE,
-                        status = Status.PENDING,
-                        createdAt = now
+                        photoCount = publicCount + privateCount,
+                        localVersion = cluster.localVersion + 1L,
+                        syncStatus = SyncStatus.PENDING
                     )
                 )
             }
 
-            val operations = photoIds.map { id ->
-                SyncOperationEntity(
-                    entityType = EntityType.PHOTOS,
-                    entityId = id.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            } + clusterOperations
-            syncOperationDao.insertOperations(operations)
             syncScheduler.scheduleSync()
             true
         } catch (_: Exception) {
@@ -172,17 +153,12 @@ class LocalPhotoRepository @Inject constructor(
 
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun saveCluster(cluster: Cluster): Int {
-        val id = dao.insertCluster(cluster.toEntity()).toInt()
-        val now = Instant.now().toString()
-        syncOperationDao.insertOperation(
-            SyncOperationEntity(
-                entityType = EntityType.CLUSTER,
-                entityId = id.toString(),
-                operation = Operations.ADD,
-                status = Status.PENDING,
-                createdAt = now
+        val id = dao.insertCluster(
+            cluster.toEntity().copy(
+                localVersion = 1L,
+                syncStatus = SyncStatus.PENDING
             )
-        )
+        ).toInt()
         syncScheduler.scheduleSync()
         return id
     }
@@ -190,15 +166,14 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updateCluster(cluster: Cluster): Boolean {
         return try {
-            dao.updateCluster(cluster.toEntity())
-            val now = Instant.now().toString()
-            syncOperationDao.insertOperation(
-                SyncOperationEntity(
-                    entityType = EntityType.CLUSTER,
-                    entityId = cluster.localClusterId.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
+            val existing = dao.getClusterById(cluster.localClusterId) ?: return false
+            val incoming = cluster.toEntity()
+            dao.updateCluster(
+                incoming.copy(
+                    globalClusterId = incoming.globalClusterId ?: existing.globalClusterId,
+                    revision = existing.revision,
+                    localVersion = existing.localVersion + 1L,
+                    syncStatus = SyncStatus.PENDING
                 )
             )
             syncScheduler.scheduleSync()
@@ -211,40 +186,7 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun deletePhotos(photos: List<Photo>): Boolean {
         return try {
-            val now = Instant.now().toString()
-            val cleanupResult = dao.deletePhotosAndCleanupClusters(photos.map { it.toEntity() })
-
-            val photoOperations = photos.map { photo ->
-                SyncOperationEntity(
-                    entityType = EntityType.PHOTOS,
-                    entityId = photo.localPhotoId.toString(),
-                    operation = Operations.DELETE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            }
-
-            val clusterDeleteOperations = cleanupResult.softDeletedClusterIds.map { clusterId ->
-                SyncOperationEntity(
-                    entityType = EntityType.CLUSTER,
-                    entityId = clusterId.toString(),
-                    operation = Operations.DELETE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            }
-
-            val clusterUpdateOperations = cleanupResult.updatedClusterIds.map { clusterId ->
-                SyncOperationEntity(
-                    entityType = EntityType.CLUSTER,
-                    entityId = clusterId.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            }
-
-            syncOperationDao.insertOperations(photoOperations + clusterDeleteOperations + clusterUpdateOperations)
+            dao.deletePhotosAndCleanupClusters(photos.map { it.toEntity() })
             syncScheduler.scheduleSync()
             true
         } catch (_: Exception) {
@@ -256,19 +198,9 @@ class LocalPhotoRepository @Inject constructor(
     override suspend fun addPhotosInCluster(photos: List<Photo>, cluster: Cluster): Boolean {
         return try {
             val clusterId = cluster.localClusterId
+            val targetCluster = dao.getClusterById(clusterId)
             val photoIds = photos.map { it.localPhotoId }
-            dao.updateClusterIdForPhotos(photoIds, clusterId)
-            val now = Instant.now().toString()
-            val operations = photoIds.map { id ->
-                SyncOperationEntity(
-                    entityType = EntityType.PHOTOS,
-                    entityId = id.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            }
-            syncOperationDao.insertOperations(operations)
+            dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster?.globalClusterId)
             syncScheduler.scheduleSync()
             true
         } catch (_: Exception) {
@@ -354,6 +286,21 @@ class LocalPhotoRepository @Inject constructor(
             }
 
             val updatedClusterId = existing.clusterId
+            val clearLocation = if (finalLocation == null && isLocationEdited) {
+                true
+            } else if (finalLocation != null) {
+                false
+            } else {
+                existing.clearLocation
+            }
+            val clearCluster = if (updatedClusterId == null && existing.clusterId != null) {
+                true
+            } else if (updatedClusterId != null) {
+                false
+            } else {
+                existing.clearCluster
+            }
+
             val updatedPhoto = existing.copy(
                 photoName = newName.trim().ifBlank { existing.photoName },
                 visibility = newVisibility,
@@ -366,20 +313,14 @@ class LocalPhotoRepository @Inject constructor(
                 originalLongitude = origLng,
                 originalLocationName = origLocName,
                 originalTakenAt = origTakenAt,
-                clusterId = updatedClusterId
+                clearLocation = clearLocation,
+                clearCluster = clearCluster,
+                clusterId = updatedClusterId,
+                localVersion = existing.localVersion + 1L,
+                syncStatus = SyncStatus.PENDING
             )
 
             dao.updatePhoto(updatedPhoto)
-
-            val ops = mutableListOf(
-                SyncOperationEntity(
-                    entityType = EntityType.PHOTOS,
-                    entityId = existing.localPhotoId.toString(),
-                    operation = Operations.UPDATE,
-                    status = Status.PENDING,
-                    createdAt = now
-                )
-            )
 
             // Refresh cluster counts / visibility and location if attached to a cluster
             if (updatedClusterId != null) {
@@ -400,22 +341,14 @@ class LocalPhotoRepository @Inject constructor(
                             visibility = newClusterVis,
                             publicPhotoCount = publicCount,
                             privatePhotoCount = privateCount,
-                            photoCount = publicCount + privateCount
-                        )
-                    )
-                    ops.add(
-                        SyncOperationEntity(
-                            entityType = EntityType.CLUSTER,
-                            entityId = updatedClusterId.toString(),
-                            operation = Operations.UPDATE,
-                            status = Status.PENDING,
-                            createdAt = now
+                            photoCount = publicCount + privateCount,
+                            localVersion = cluster.localVersion + 1L,
+                            syncStatus = SyncStatus.PENDING
                         )
                     )
                 }
             }
 
-            syncOperationDao.insertOperations(ops)
             syncScheduler.scheduleSync()
             true
         } catch (_: Exception) {
