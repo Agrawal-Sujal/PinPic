@@ -70,7 +70,64 @@ interface PhotoDao {
     @Query("DELETE FROM photos WHERE localPhotoId IN (:photoIds)")
     suspend fun purgePhotosByIds(photoIds: List<Int>): Int
 
-    @Query("UPDATE photos SET isDeleted = 1 WHERE localPhotoId IN (:photoIds)")
+    @Query("SELECT * FROM photos WHERE syncStatus = 'PENDING' AND isDeleted = 0")
+    suspend fun getPendingPhotoUpserts(): List<PhotoEntity>
+
+    @Query("SELECT * FROM photos WHERE syncStatus = 'PENDING' AND isDeleted = 1")
+    suspend fun getPendingPhotoDeletes(): List<PhotoEntity>
+
+    @Query("SELECT * FROM clusters WHERE syncStatus = 'PENDING' AND isDeleted = 0")
+    suspend fun getPendingClusterUpserts(): List<ClusterEntity>
+
+    @Query("SELECT * FROM clusters WHERE syncStatus = 'PENDING' AND isDeleted = 1")
+    suspend fun getPendingClusterDeletes(): List<ClusterEntity>
+
+    @Query(
+        """
+        UPDATE photos
+        SET syncStatus = 'SYNCED',
+            clearLocation = 0,
+            clearCluster = 0,
+            globalPhotoId = COALESCE(:globalPhotoId, globalPhotoId)
+        WHERE localPhotoId = :localPhotoId AND localVersion = :snapshotVersion
+        """
+    )
+    suspend fun markPhotoSyncedIfVersionMatches(
+        localPhotoId: Int,
+        snapshotVersion: Long,
+        globalPhotoId: Long?
+    ): Int
+
+    @Query(
+        """
+        UPDATE clusters
+        SET syncStatus = 'SYNCED',
+            globalClusterId = COALESCE(:globalClusterId, globalClusterId)
+        WHERE localClusterId = :localClusterId AND localVersion = :snapshotVersion
+        """
+    )
+    suspend fun markClusterSyncedIfVersionMatches(
+        localClusterId: Int,
+        snapshotVersion: Long,
+        globalClusterId: Long?
+    ): Int
+
+    @Query("DELETE FROM photos WHERE localPhotoId = :localPhotoId AND localVersion = :snapshotVersion")
+    suspend fun purgePhotoIfVersionMatches(localPhotoId: Int, snapshotVersion: Long): Int
+
+    @Query("DELETE FROM clusters WHERE localClusterId = :localClusterId AND localVersion = :snapshotVersion")
+    suspend fun purgeClusterIfVersionMatches(localClusterId: Int, snapshotVersion: Long): Int
+
+    @Query("UPDATE photos SET globalClusterId = :globalClusterId WHERE clusterId = :localClusterId")
+    suspend fun propagateGlobalClusterIdToPhotos(localClusterId: Int, globalClusterId: Long)
+
+    @Query("UPDATE photos SET clusterId = :localClusterId WHERE globalClusterId = :globalClusterId")
+    suspend fun linkPhotosToLocalCluster(globalClusterId: Long, localClusterId: Int)
+
+    @Query("UPDATE photos SET clusterId = NULL, globalClusterId = NULL WHERE clusterId = :localClusterId")
+    suspend fun unlinkPhotosFromCluster(localClusterId: Int)
+
+    @Query("UPDATE photos SET isDeleted = 1, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
     suspend fun softDeletePhotos(photoIds: List<Int>): Int
 
     @Query("UPDATE photos SET globalPhotoId = :globalPhotoId WHERE localPhotoId = :localPhotoId")
@@ -90,7 +147,7 @@ interface PhotoDao {
         thumbnailPhotoUrl: String?
     )
 
-    @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt WHERE localPhotoId IN (:photoIds)")
+    @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
     suspend fun updatePhotosVisibility(photoIds: List<Int>, visibility: Visibility, editedAt: String)
 
     @Query("SELECT * FROM photos WHERE clusterId = :clusterId AND isDeleted = 0 LIMIT 1")
@@ -120,14 +177,14 @@ interface PhotoDao {
     @Query("DELETE FROM clusters WHERE localClusterId IN (:clusterIds)")
     suspend fun purgeClustersByIds(clusterIds: List<Int>): Int
 
-    @Query("UPDATE clusters SET isDeleted = 1 WHERE localClusterId IN (:clusterIds)")
+    @Query("UPDATE clusters SET isDeleted = 1, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localClusterId IN (:clusterIds)")
     suspend fun softDeleteClusters(clusterIds: List<Int>): Int
 
     @Update
     suspend fun updateClusters(clusters: List<ClusterEntity>)
 
-    @Query("UPDATE photos SET clusterId = :clusterId WHERE localPhotoId IN (:photoIds)")
-    suspend fun updateClusterIdForPhotos(photoIds: List<Int>, clusterId: Int?)
+    @Query("UPDATE photos SET clusterId = :clusterId, globalClusterId = :globalClusterId, clearCluster = 0, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
+    suspend fun updateClusterIdForPhotos(photoIds: List<Int>, clusterId: Int?, globalClusterId: Long?)
 
     @Query("SELECT DISTINCT clusterId FROM photos WHERE localPhotoId IN (:photoIds) AND clusterId IS NOT NULL")
     suspend fun getClusterIdsForPhotoIds(photoIds: List<Int>): List<Int>
@@ -177,7 +234,11 @@ interface PhotoDao {
             for (cluster in affectedClusters) {
                 val remainingCount = getPhotoCountForCluster(cluster.localClusterId)
                 if (remainingCount == 0) {
-                    clustersToSoftDelete.add(cluster.localClusterId)
+                    if (cluster.globalClusterId != null) {
+                        clustersToSoftDelete.add(cluster.localClusterId)
+                    } else {
+                        purgeClusterById(cluster.localClusterId)
+                    }
                 } else {
                     val newThumbnailId = if (cluster.thumbnailId in photoIds || cluster.thumbnailId == null) {
                         getFirstPhotoForCluster(cluster.localClusterId)?.localPhotoId
@@ -199,7 +260,9 @@ interface PhotoDao {
                             thumbnailId = newThumbnailId,
                             visibility = visibility,
                             publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount
+                            privatePhotoCount = privateCount,
+                            localVersion = cluster.localVersion + 1L,
+                            syncStatus = com.sunflower.pinpic.data.local.entity.SyncStatus.PENDING
                         )
                     )
                     updatedClusterIds.add(cluster.localClusterId)

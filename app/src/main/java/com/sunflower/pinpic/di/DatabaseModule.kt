@@ -7,7 +7,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.sunflower.pinpic.data.local.AppDatabase
 import com.sunflower.pinpic.data.local.dao.CollectionDao
 import com.sunflower.pinpic.data.local.dao.PhotoDao
-import com.sunflower.pinpic.data.local.dao.SyncOperationDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -186,6 +185,66 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Add state-based sync columns to photos (mirroring Web db.version(7))
+            db.execSQL("ALTER TABLE photos ADD COLUMN globalClusterId INTEGER")
+            db.execSQL("ALTER TABLE photos ADD COLUMN clearLocation INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE photos ADD COLUMN clearCluster INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE photos ADD COLUMN localVersion INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE photos ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'SYNCED'")
+
+            // Add state-based sync columns to clusters
+            db.execSQL("ALTER TABLE clusters ADD COLUMN localVersion INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE clusters ADD COLUMN syncStatus TEXT NOT NULL DEFAULT 'SYNCED'")
+
+            // Backfill photos.globalClusterId from linked clusters
+            db.execSQL(
+                """
+                UPDATE photos
+                SET globalClusterId = (
+                    SELECT clusters.globalClusterId
+                    FROM clusters
+                    WHERE clusters.localClusterId = photos.clusterId
+                )
+                WHERE clusterId IS NOT NULL
+                """.trimIndent()
+            )
+
+            // Migrate any still-PENDING rows from sync_operations before dropping the table
+            db.execSQL(
+                """
+                UPDATE photos
+                SET localVersion = CASE WHEN localVersion < 1 THEN 1 ELSE localVersion END,
+                    syncStatus = 'PENDING'
+                WHERE CAST(localPhotoId AS TEXT) IN (
+                    SELECT entityId FROM sync_operations
+                    WHERE entityType = 'PHOTOS' AND status = 'PENDING'
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                UPDATE clusters
+                SET localVersion = CASE WHEN localVersion < 1 THEN 1 ELSE localVersion END,
+                    syncStatus = 'PENDING'
+                WHERE CAST(localClusterId AS TEXT) IN (
+                    SELECT entityId FROM sync_operations
+                    WHERE entityType = 'CLUSTER' AND status = 'PENDING'
+                )
+                """.trimIndent()
+            )
+
+            db.execSQL("DROP TABLE IF EXISTS sync_operations")
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_photos_globalPhotoId ON photos (globalPhotoId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_photos_globalClusterId ON photos (globalClusterId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_photos_syncStatus ON photos (syncStatus)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_clusters_globalClusterId ON clusters (globalClusterId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_clusters_syncStatus ON clusters (syncStatus)")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase {
@@ -194,7 +253,14 @@ object DatabaseModule {
             AppDatabase::class.java,
             "pinpic_db"
         )
-            .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+            .addMigrations(
+                MIGRATION_7_8,
+                MIGRATION_8_9,
+                MIGRATION_9_10,
+                MIGRATION_10_11,
+                MIGRATION_11_12,
+                MIGRATION_12_13
+            )
             .fallbackToDestructiveMigration(true)
             .build()
     }
@@ -203,12 +269,6 @@ object DatabaseModule {
     @Singleton
     fun providePhotoDao(database: AppDatabase): PhotoDao {
         return database.photoDao()
-    }
-
-    @Provides
-    @Singleton
-    fun provideSyncOperationDao(database: AppDatabase): SyncOperationDao {
-        return database.syncOperationDao()
     }
 
     @Provides

@@ -2,9 +2,16 @@ package com.sunflower.pinpic.data.local.entity
 
 import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "clusters")
+@Entity(
+    tableName = "clusters",
+    indices = [
+        Index(value = ["globalClusterId"]),
+        Index(value = ["syncStatus"])
+    ]
+)
 data class ClusterEntity(
     @PrimaryKey(autoGenerate = true)
     val localClusterId: Int = 0,
@@ -17,7 +24,9 @@ data class ClusterEntity(
     val publicPhotoCount: Int = 0,
     val privatePhotoCount: Int = 0,
     val isDeleted: Boolean = false,
-    val revision: Long = 0L
+    val revision: Long = 0L,
+    val localVersion: Long = 0L,
+    val syncStatus: SyncStatus = SyncStatus.SYNCED
 ) {
     fun calculateVisibility(): Visibility {
         return if (publicPhotoCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
