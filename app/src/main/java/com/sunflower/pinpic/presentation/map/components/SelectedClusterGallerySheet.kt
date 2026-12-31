@@ -154,14 +154,15 @@ fun EditClusterMetadataDialog(
             coroutineScope.launch {
                 val absolutePath = withContext(Dispatchers.IO) {
                     try {
-                        val inputStream = context.contentResolver.openInputStream(uri) ?: return@withContext null
                         val picturesDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                            ?: context.filesDir
                         val fileName = "PinPic-CustomThumb-${System.currentTimeMillis()}.jpg"
                         val destFile = java.io.File(picturesDir, fileName)
-                        java.io.FileOutputStream(destFile).use { outputStream ->
-                            inputStream.copyTo(outputStream)
-                        }
-                        inputStream.close()
+                        context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                            java.io.FileOutputStream(destFile).use { outputStream ->
+                                inputStream.copyTo(outputStream)
+                            }
+                        } ?: return@withContext null
                         destFile.absolutePath
                     } catch (e: Exception) {
                         e.printStackTrace()
@@ -245,10 +246,22 @@ fun EditClusterMetadataDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                // Here we would ideally want to update the Photo object that is the thumbnail.
-                // Since this is a simple dialog we just save a mock Photo with the new URI.
+                val chosenUri = selectedThumbnailUri ?: photos.firstOrNull()?.photoUrl
+                val matchedPhoto = chosenUri?.let { uri -> photos.firstOrNull { it.photoUrl == uri } }
+                val updatedThumbnail = matchedPhoto
+                    ?: chosenUri?.let { uri ->
+                        cluster.thumbnail?.copy(photoUrl = uri)
+                            ?: Photo(
+                                localPhotoId = 0,
+                                userId = photos.firstOrNull()?.userId ?: "",
+                                photoUrl = uri,
+                                photoName = "Custom Thumbnail",
+                                takenAt = "",
+                                editedAt = ""
+                            )
+                    }
                 val updatedCluster = cluster.copy(
-                    thumbnail = cluster.thumbnail?.copy(photoUrl = selectedThumbnailUri ?: "")
+                    thumbnail = updatedThumbnail
                 )
                 onSave(updatedCluster)
             }) {

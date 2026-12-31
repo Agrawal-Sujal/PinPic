@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -188,11 +189,18 @@ fun OtherUserMapScreen(
         }
     }
 
-    val mapProperties = remember(hasLocationPermission) {
+    val mapProperties = remember(hasLocationPermission, mapJson) {
         MapProperties(
             mapStyleOptions = MapStyleOptions.loadRawResourceStyle(context, mapJson),
             isMyLocationEnabled = hasLocationPermission
         )
+    }
+
+    LaunchedEffect(cameraPositionState) {
+        snapshotFlow { cameraPositionState.position }
+            .collect {
+                reportCamera(cameraPositionState, viewModel)
+            }
     }
 
     val mapUiSettings = remember {
@@ -216,8 +224,6 @@ fun OtherUserMapScreen(
                 isClusterClick = false
             }
         ) {
-            reportCamera(cameraPositionState, viewModel)
-
             renderedNodes.forEach { node ->
                 key(node.id) {
                     if (node.isCluster) {

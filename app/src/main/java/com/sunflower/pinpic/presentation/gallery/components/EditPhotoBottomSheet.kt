@@ -43,6 +43,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -289,6 +291,29 @@ fun EditPhotoBottomSheet(
             }
 
             if (showMap) {
+                val markerState = rememberMarkerState(
+                    position = LatLng(selectedLat ?: 0.0, selectedLng ?: 0.0)
+                )
+                LaunchedEffect(selectedLat, selectedLng) {
+                    val lat = selectedLat ?: return@LaunchedEffect
+                    val lng = selectedLng ?: return@LaunchedEffect
+                    val target = LatLng(lat, lng)
+                    if (markerState.position != target) {
+                        markerState.position = target
+                    }
+                }
+                LaunchedEffect(markerState) {
+                    snapshotFlow { markerState.position }
+                        .collect { pos ->
+                            if (selectedLat != null && selectedLng != null &&
+                                (pos.latitude != selectedLat || pos.longitude != selectedLng)
+                            ) {
+                                selectedLat = pos.latitude
+                                selectedLng = pos.longitude
+                                resetLocation = false
+                            }
+                        }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
@@ -310,20 +335,11 @@ fun EditPhotoBottomSheet(
                         }
                     ) {
                         if (selectedLat != null && selectedLng != null) {
-                            val markerPos = LatLng(selectedLat!!, selectedLng!!)
-                            val markerState = rememberMarkerState(position = markerPos)
-                            markerState.position = markerPos
                             Marker(
                                 state = markerState,
                                 draggable = true,
                                 title = locationName.ifBlank { "Selected Location" }
                             )
-                            // Capture drag end via marker state position update
-                            if (markerState.position != markerPos) {
-                                selectedLat = markerState.position.latitude
-                                selectedLng = markerState.position.longitude
-                                resetLocation = false
-                            }
                         }
                     }
 

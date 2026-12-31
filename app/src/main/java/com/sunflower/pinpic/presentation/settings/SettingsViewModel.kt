@@ -14,13 +14,13 @@ class SettingsViewModel @Inject constructor(
     private val dataStoreManager: DataStoreManager
 ) : ViewModel() {
 
-    private val _themeMode = MutableStateFlow("DARK")
+    private val _themeMode = MutableStateFlow("LIGHT")
     val themeMode: StateFlow<String> = _themeMode
 
     init {
         viewModelScope.launch {
             dataStoreManager.themeModeFlow.collect { mode ->
-                _themeMode.value = mode ?: "DARK"
+                _themeMode.value = mode ?: "LIGHT"
             }
         }
     }

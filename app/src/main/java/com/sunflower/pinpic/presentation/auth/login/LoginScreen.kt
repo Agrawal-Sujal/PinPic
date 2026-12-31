@@ -189,6 +189,7 @@ fun LoginScreen(
             // Secondary Outlined Provider Button Actions
             OutlinedButton(
                 onClick = { viewModel.onEvent(AuthUiEvent.OnGoogleAuthClicked(context)) },
+                enabled = !uiState.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),

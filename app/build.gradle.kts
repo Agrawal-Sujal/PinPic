@@ -30,11 +30,17 @@ android {
     }
 
     signingConfigs {
-        create("releaseKeyConfig") {
-            storeFile = file(localProperties.getProperty("keystore.path") ?: "")
-            storePassword = localProperties.getProperty("keystore.password") ?: ""
-            keyAlias = localProperties.getProperty("key.alias") ?: ""
-            keyPassword = localProperties.getProperty("key.password") ?: ""
+        val keystorePath = localProperties.getProperty("keystore.path")
+        if (!keystorePath.isNullOrBlank()) {
+            val keystoreFile = file(keystorePath)
+            if (keystoreFile.exists()) {
+                create("releaseKeyConfig") {
+                    storeFile = keystoreFile
+                    storePassword = localProperties.getProperty("keystore.password") ?: ""
+                    keyAlias = localProperties.getProperty("key.alias") ?: ""
+                    keyPassword = localProperties.getProperty("key.password") ?: ""
+                }
+            }
         }
     }
 
@@ -52,15 +58,9 @@ android {
     }
 
     buildTypes {
-        getByName("debug") {
-            // Force the debug variant to use your release key configuration
-            signingConfig = signingConfigs.getByName("releaseKeyConfig")
-        }
         getByName("release") {
-            signingConfig = signingConfigs.getByName("releaseKeyConfig")
+            signingConfig = signingConfigs.findByName("releaseKeyConfig")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        }
-        release {
             optimization {
                 enable = false
             }
