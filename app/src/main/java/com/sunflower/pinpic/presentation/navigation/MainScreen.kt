@@ -118,7 +118,7 @@ fun MainScreen(
                             backStack.add(
                                 Screen.OtherUserProfile(
                                     userId = user.id.toString(),
-                                    username = user.username,
+                                    username = user.username ?: "",
                                     name = user.name,
                                     pictureUrl = user.pictureUrl,
                                     followerCount = user.followerCount,
@@ -140,7 +140,7 @@ fun MainScreen(
                             backStack.add(
                                 Screen.OtherUserProfile(
                                     userId = user.id.toString(),
-                                    username = user.username,
+                                    username = user.username ?: "",
                                     name = user.name,
                                     pictureUrl = user.pictureUrl,
                                     followerCount = user.followerCount,
@@ -179,7 +179,7 @@ fun MainScreen(
                             backStack.add(
                                 Screen.OtherUserProfile(
                                     userId = user.id.toString(),
-                                    username = user.username,
+                                    username = user.username ?: "",
                                     name = user.name,
                                     pictureUrl = user.pictureUrl,
                                     followerCount = user.followerCount,

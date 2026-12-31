@@ -78,7 +78,9 @@ class EditProfileViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, error = null) }
             
 //            var imageBytes: ByteArray? = null
-            val imageName: String = _uiState.value.selectedImageName?:"phtoo.jpg"
+            val rawName = _uiState.value.selectedImageName?.trim().orEmpty()
+            val rawExt = if (rawName.contains('.')) rawName.substringAfterLast('.').lowercase() else rawName.lowercase()
+            val imageName: String = if (rawExt.matches(Regex("[a-z0-9]+"))) rawExt else "jpg"
             
             val selectedUri = _uiState.value.selectedImageUri
 //            if (selectedUri != null) {
