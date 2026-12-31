@@ -18,7 +18,8 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "us
 
 @Singleton
 class DataStoreManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val cryptoManager: CryptoManager
 ) {
     companion object {
         val JWT_TOKEN = stringPreferencesKey("jwt_token")
@@ -43,11 +44,11 @@ class DataStoreManager @Inject constructor(
         userId: String? = null
     ) {
         context.dataStore.edit { prefs ->
-            if (jwt != null) prefs[JWT_TOKEN] = jwt
+            if (jwt != null) prefs[JWT_TOKEN] = cryptoManager.encrypt(jwt)
             if (username != null) prefs[USERNAME] = username
-            if (email != null) prefs[EMAIL] = email
+            if (email != null) prefs[EMAIL] = cryptoManager.encrypt(email)
             if (pictureUrl != null) prefs[PICTURE_URL] = pictureUrl
-            if (userId != null) prefs[USER_ID] = userId
+            if (userId != null) prefs[USER_ID] = cryptoManager.encrypt(userId)
         }
     }
 
@@ -58,9 +59,9 @@ class DataStoreManager @Inject constructor(
         pictureUrl: String?
     ) {
         context.dataStore.edit { prefs ->
-            if (fullName != null) prefs[FULL_NAME] = fullName
-            if (email != null) prefs[EMAIL] = email
-            if (mobileNumber != null) prefs[MOBILE_NUMBER] = mobileNumber
+            if (fullName != null) prefs[FULL_NAME] = cryptoManager.encrypt(fullName)
+            if (email != null) prefs[EMAIL] = cryptoManager.encrypt(email)
+            if (mobileNumber != null) prefs[MOBILE_NUMBER] = cryptoManager.encrypt(mobileNumber)
             if (pictureUrl != null) prefs[PICTURE_URL] = pictureUrl
         }
     }
@@ -81,7 +82,7 @@ class DataStoreManager @Inject constructor(
     }
 
     val jwtTokenFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[JWT_TOKEN]
+        cryptoManager.decrypt(prefs[JWT_TOKEN])
     }
 
     val usernameFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -89,7 +90,7 @@ class DataStoreManager @Inject constructor(
     }
 
     val emailFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[EMAIL]
+        cryptoManager.decrypt(prefs[EMAIL])
     }
 
     val pictureUrlFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -97,15 +98,15 @@ class DataStoreManager @Inject constructor(
     }
 
     val userIdFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[USER_ID]
+        cryptoManager.decrypt(prefs[USER_ID])
     }
 
     val fullNameFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[FULL_NAME]
+        cryptoManager.decrypt(prefs[FULL_NAME])
     }
 
     val mobileNumberFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[MOBILE_NUMBER]
+        cryptoManager.decrypt(prefs[MOBILE_NUMBER])
     }
 
     val themeModeFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -119,12 +120,12 @@ class DataStoreManager @Inject constructor(
     }
 
     val deviceIdFlow: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[DEVICE_ID]
+        cryptoManager.decrypt(prefs[DEVICE_ID])
     }
 
     suspend fun saveDeviceId(deviceId: String) {
         context.dataStore.edit { prefs ->
-            prefs[DEVICE_ID] = deviceId
+            prefs[DEVICE_ID] = cryptoManager.encrypt(deviceId)
         }
     }
 

@@ -8,11 +8,12 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Singleton
 class ImageDownloader @Inject constructor(
-    private val okHttpClient: OkHttpClient
+    @Named("MediaOkHttpClient") private val okHttpClient: OkHttpClient
 ) {
     companion object {
         private const val TAG = "ImageDownloader"

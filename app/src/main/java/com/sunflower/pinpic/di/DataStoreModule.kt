@@ -1,6 +1,7 @@
 package com.sunflower.pinpic.di
 
 import android.content.Context
+import com.sunflower.pinpic.data.local.datastore.CryptoManager
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import dagger.Module
 import dagger.Provides
@@ -15,7 +16,10 @@ object DataStoreModule {
 
     @Provides
     @Singleton
-    fun provideDataStoreManager(@ApplicationContext context: Context): DataStoreManager {
-        return DataStoreManager(context)
+    fun provideDataStoreManager(
+        @ApplicationContext context: Context,
+        cryptoManager: CryptoManager
+    ): DataStoreManager {
+        return DataStoreManager(context, cryptoManager)
     }
 }

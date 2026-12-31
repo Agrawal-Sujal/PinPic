@@ -1,5 +1,6 @@
 package com.sunflower.pinpic.di
 
+import com.sunflower.pinpic.BuildConfig
 import com.sunflower.pinpic.data.remote.api.AuthApi
 import com.sunflower.pinpic.data.remote.api.DeviceApi
 import com.sunflower.pinpic.data.remote.api.LocationApi
@@ -39,12 +40,22 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
-        val loggingInterceptor = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
-        }
-        return OkHttpClient.Builder()
-            .addInterceptor(loggingInterceptor)
-            .build()
+        return OkHttpClient.Builder().apply {
+            if (BuildConfig.DEBUG) {
+                val loggingInterceptor = HttpLoggingInterceptor().apply {
+                    level = HttpLoggingInterceptor.Level.BASIC
+                    redactHeader("Authorization")
+                }
+                addInterceptor(loggingInterceptor)
+            }
+        }.build()
+    }
+
+    @Provides
+    @Singleton
+    @Named("MediaOkHttpClient")
+    fun provideMediaOkHttpClient(): OkHttpClient {
+        return OkHttpClient.Builder().build()
     }
 
     @Provides
@@ -55,6 +66,18 @@ object NetworkModule {
         return Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory(contentType))
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    @Named("S3Retrofit")
+    fun provideS3Retrofit(@Named("MediaOkHttpClient") mediaOkHttpClient: OkHttpClient, json: Json): Retrofit {
+        val contentType = "application/json".toMediaType()
+        return Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(mediaOkHttpClient)
             .addConverterFactory(json.asConverterFactory(contentType))
             .build()
     }
@@ -73,7 +96,7 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideS3Api(@Named("AuthRetrofit") retrofit: Retrofit): S3Api {
+    fun provideS3Api(@Named("S3Retrofit") retrofit: Retrofit): S3Api {
         return retrofit.create(S3Api::class.java)
     }
 
