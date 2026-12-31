@@ -3,6 +3,8 @@ package com.sunflower.pinpic.domain.map
 import android.util.Log
 import com.sunflower.pinpic.data.repository.LocalPhotoRepository
 import com.sunflower.pinpic.domain.model.Cluster
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -11,7 +13,10 @@ import kotlin.math.abs
 class MapClusteringSystem @Inject constructor(
     private val localPhotoRepository: LocalPhotoRepository
 ) {
+    private val buildMutex = Mutex()
+    @Volatile
     private var index: GeoClusterIndex? = null
+    @Volatile
     private var currentRadiusPixels: Double = DEFAULT_CLUSTER_RADIUS.toDouble()
 
     companion object {
@@ -28,12 +33,14 @@ class MapClusteringSystem @Inject constructor(
     }
 
     suspend fun build(radiusPixels: Double = currentRadiusPixels) {
-        val normalized = normalizeClusterRadius(radiusPixels.toInt()).toDouble()
-        currentRadiusPixels = normalized
-        Log.d("MapClusteringSystem", "Build started with radiusPixels=$normalized")
-        val clusters = localPhotoRepository.getUnMergedCluster()
-        index = GeoClusterIndex.build(clusters, minZoom = 0, maxZoom = 21, radiusPixels = normalized)
-        Log.d("MapClusteringSystem", "Build ended")
+        buildMutex.withLock {
+            val normalized = normalizeClusterRadius(radiusPixels.toInt()).toDouble()
+            currentRadiusPixels = normalized
+            Log.d("MapClusteringSystem", "Build started with radiusPixels=$normalized")
+            val clusters = localPhotoRepository.getUnMergedCluster()
+            index = GeoClusterIndex.build(clusters, minZoom = 0, maxZoom = 21, radiusPixels = normalized)
+            Log.d("MapClusteringSystem", "Build ended")
+        }
     }
 
     suspend fun rebuild(radiusPixels: Double = currentRadiusPixels) {

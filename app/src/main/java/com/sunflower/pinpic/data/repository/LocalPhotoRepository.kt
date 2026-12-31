@@ -2,7 +2,9 @@ package com.sunflower.pinpic.data.repository
 
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.room.withTransaction
 import com.sunflower.pinpic.common.Result
+import com.sunflower.pinpic.data.local.AppDatabase
 import com.sunflower.pinpic.data.local.dao.PhotoDao
 import com.sunflower.pinpic.data.local.entity.SyncStatus
 import com.sunflower.pinpic.data.local.entity.Visibility
@@ -28,6 +30,7 @@ private fun currentUtcIsoTimestamp(): String {
 }
 
 class LocalPhotoRepository @Inject constructor(
+    private val database: AppDatabase,
     private val dao: PhotoDao,
     private val syncScheduler: SyncScheduler
 ) : PhotoRepository {
@@ -81,16 +84,18 @@ class LocalPhotoRepository @Inject constructor(
 
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun savePhotos(photos: List<Photo>): List<Int> {
-        val clusterGlobalIds = photos.mapNotNull { it.clusterId }.distinct()
-            .associateWith { dao.getClusterById(it)?.globalClusterId }
-        val ids = photos.map { photo ->
-            dao.insertPhoto(
-                photo.toEntity().copy(
-                    globalClusterId = photo.clusterId?.let { clusterGlobalIds[it] },
-                    localVersion = 1L,
-                    syncStatus = SyncStatus.PENDING
-                )
-            ).toInt()
+        val ids = database.withTransaction {
+            val clusterGlobalIds = photos.mapNotNull { it.clusterId }.distinct()
+                .associateWith { dao.getClusterById(it)?.globalClusterId }
+            photos.map { photo ->
+                dao.insertPhoto(
+                    photo.toEntity().copy(
+                        globalClusterId = photo.clusterId?.let { clusterGlobalIds[it] },
+                        localVersion = 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                ).toInt()
+            }
         }
         syncScheduler.scheduleSync()
         return ids
@@ -99,27 +104,44 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updatePhoto(photo: Photo): Boolean {
         return try {
-            val existing = dao.getPhotoById(photo.localPhotoId) ?: return false
-            val incoming = photo.toEntity()
-            val resolvedGlobalClusterId = incoming.clusterId?.let {
-                dao.getClusterById(it)?.globalClusterId
-            }
-            dao.updatePhoto(
-                incoming.copy(
-                    globalPhotoId = incoming.globalPhotoId ?: existing.globalPhotoId,
-                    globalClusterId = resolvedGlobalClusterId ?: existing.globalClusterId,
-                    photoUrl = incoming.photoUrl ?: existing.photoUrl,
-                    previewPhotoUrl = incoming.previewPhotoUrl ?: existing.previewPhotoUrl,
-                    thumbnailPhotoUrl = incoming.thumbnailPhotoUrl ?: existing.thumbnailPhotoUrl,
-                    clearLocation = existing.clearLocation,
-                    clearCluster = existing.clearCluster,
-                    revision = existing.revision,
-                    localVersion = existing.localVersion + 1L,
-                    syncStatus = SyncStatus.PENDING
+            val updated = database.withTransaction {
+                val existing = dao.getPhotoById(photo.localPhotoId) ?: return@withTransaction false
+                val incoming = photo.toEntity()
+                val resolvedGlobalClusterId = incoming.clusterId?.let {
+                    dao.getClusterById(it)?.globalClusterId
+                }
+                val clearCluster = if (incoming.clusterId == null && existing.clusterId != null) {
+                    true
+                } else if (incoming.clusterId != null) {
+                    false
+                } else {
+                    existing.clearCluster
+                }
+                val clearLocation = if (incoming.location == null && existing.location != null) {
+                    true
+                } else if (incoming.location != null) {
+                    false
+                } else {
+                    existing.clearLocation
+                }
+                dao.updatePhoto(
+                    incoming.copy(
+                        globalPhotoId = incoming.globalPhotoId ?: existing.globalPhotoId,
+                        globalClusterId = resolvedGlobalClusterId,
+                        photoUrl = incoming.photoUrl ?: existing.photoUrl,
+                        previewPhotoUrl = incoming.previewPhotoUrl ?: existing.previewPhotoUrl,
+                        thumbnailPhotoUrl = incoming.thumbnailPhotoUrl ?: existing.thumbnailPhotoUrl,
+                        clearLocation = clearLocation,
+                        clearCluster = clearCluster,
+                        revision = existing.revision,
+                        localVersion = existing.localVersion + 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
                 )
-            )
-            syncScheduler.scheduleSync()
-            true
+                true
+            }
+            if (updated) syncScheduler.scheduleSync()
+            updated
         } catch (_: Exception) {
             false
         }
@@ -129,28 +151,30 @@ class LocalPhotoRepository @Inject constructor(
     override suspend fun updatePhotosVisibility(photos: List<Photo>, visibility: Visibility): Boolean {
         if (photos.isEmpty()) return true
         return try {
-            val now = currentUtcIsoTimestamp()
-            val photoIds = photos.map { it.localPhotoId }
-            dao.updatePhotosVisibility(photoIds, visibility, now)
+            database.withTransaction {
+                val now = currentUtcIsoTimestamp()
+                val photoIds = photos.map { it.localPhotoId }
+                dao.updatePhotosVisibility(photoIds, visibility, now)
 
-            val affectedClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
-            for (clusterId in affectedClusterIds) {
-                val cluster = dao.getClusterById(clusterId) ?: continue
-                val publicCount =
-                    dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
-                val privateCount =
-                    dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
-                val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
-                dao.updateCluster(
-                    cluster.copy(
-                        visibility = newVisibility,
-                        publicPhotoCount = publicCount,
-                        privatePhotoCount = privateCount,
-                        photoCount = publicCount + privateCount,
-                        localVersion = cluster.localVersion + 1L,
-                        syncStatus = SyncStatus.PENDING
+                val affectedClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
+                for (clusterId in affectedClusterIds) {
+                    val cluster = dao.getClusterById(clusterId) ?: continue
+                    val publicCount =
+                        dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
+                    val privateCount =
+                        dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
+                    val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+                    dao.updateCluster(
+                        cluster.copy(
+                            visibility = newVisibility,
+                            publicPhotoCount = publicCount,
+                            privatePhotoCount = privateCount,
+                            photoCount = publicCount + privateCount,
+                            localVersion = cluster.localVersion + 1L,
+                            syncStatus = SyncStatus.PENDING
+                        )
                     )
-                )
+                }
             }
 
             syncScheduler.scheduleSync()
@@ -206,10 +230,33 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun addPhotosInCluster(photos: List<Photo>, cluster: Cluster): Boolean {
         return try {
-            val clusterId = cluster.localClusterId
-            val targetCluster = dao.getClusterById(clusterId)
-            val photoIds = photos.map { it.localPhotoId }
-            dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster?.globalClusterId)
+            database.withTransaction {
+                val clusterId = cluster.localClusterId
+                val targetCluster = dao.getClusterById(clusterId)
+                val photoIds = photos.map { it.localPhotoId }
+                val previousClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
+                dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster?.globalClusterId)
+
+                val affectedClusterIds = (previousClusterIds + clusterId).distinct()
+                for (affectedId in affectedClusterIds) {
+                    val affectedCluster = dao.getClusterById(affectedId) ?: continue
+                    val publicCount =
+                        dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PUBLIC)
+                    val privateCount =
+                        dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PRIVATE)
+                    val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+                    dao.updateCluster(
+                        affectedCluster.copy(
+                            visibility = newVisibility,
+                            publicPhotoCount = publicCount,
+                            privatePhotoCount = privateCount,
+                            photoCount = publicCount + privateCount,
+                            localVersion = affectedCluster.localVersion + 1L,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    )
+                }
+            }
             syncScheduler.scheduleSync()
             true
         } catch (_: Exception) {
@@ -295,7 +342,7 @@ class LocalPhotoRepository @Inject constructor(
             }
 
             val updatedClusterId = existing.clusterId
-            val clearLocation = if (finalLocation == null && isLocationEdited) {
+            val clearLocation = if (finalLocation == null && (isLocationEdited || resetLocation)) {
                 true
             } else if (finalLocation != null) {
                 false
@@ -329,32 +376,34 @@ class LocalPhotoRepository @Inject constructor(
                 syncStatus = SyncStatus.PENDING
             )
 
-            dao.updatePhoto(updatedPhoto)
+            database.withTransaction {
+                dao.updatePhoto(updatedPhoto)
 
-            // Refresh cluster counts / visibility and location if attached to a cluster
-            if (updatedClusterId != null) {
-                val cluster = dao.getClusterById(updatedClusterId)
-                if (cluster != null) {
-                    val publicCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PUBLIC)
-                    val privateCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PRIVATE)
-                    val newClusterVis = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
-                    val clusterPhotos = dao.getPhotosByClusterIds(listOf(updatedClusterId))
-                    val newClusterLocation = if (clusterPhotos.size == 1 && finalLocation != null) {
-                        finalLocation
-                    } else {
-                        cluster.location
-                    }
-                    dao.updateCluster(
-                        cluster.copy(
-                            location = newClusterLocation,
-                            visibility = newClusterVis,
-                            publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount,
-                            photoCount = publicCount + privateCount,
-                            localVersion = cluster.localVersion + 1L,
-                            syncStatus = SyncStatus.PENDING
+                // Refresh cluster counts / visibility and location if attached to a cluster
+                if (updatedClusterId != null) {
+                    val cluster = dao.getClusterById(updatedClusterId)
+                    if (cluster != null) {
+                        val publicCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PUBLIC)
+                        val privateCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PRIVATE)
+                        val newClusterVis = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+                        val clusterPhotos = dao.getPhotosByClusterIds(listOf(updatedClusterId))
+                        val newClusterLocation = if (clusterPhotos.size == 1 && finalLocation != null) {
+                            finalLocation
+                        } else {
+                            cluster.location
+                        }
+                        dao.updateCluster(
+                            cluster.copy(
+                                location = newClusterLocation,
+                                visibility = newClusterVis,
+                                publicPhotoCount = publicCount,
+                                privatePhotoCount = privateCount,
+                                photoCount = publicCount + privateCount,
+                                localVersion = cluster.localVersion + 1L,
+                                syncStatus = SyncStatus.PENDING
+                            )
                         )
-                    )
+                    }
                 }
             }
 

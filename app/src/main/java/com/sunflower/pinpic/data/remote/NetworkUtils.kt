@@ -18,10 +18,16 @@ suspend fun <T> parseResponse(
 
         if (response.isSuccessful) {
             val body = response.body()
-            if (body != null || response.code() == 204) {
-                // If it's a 204 No Content or Unit response, we can safely cast or return success
+            if (body != null) {
+                Result.Success(body)
+            } else if (response.code() == 204) {
                 @Suppress("UNCHECKED_CAST")
-                Result.Success(body as T)
+                val unitResult = Unit as? T
+                if (unitResult != null) {
+                    Result.Success(unitResult)
+                } else {
+                    Result.Error("Empty response body")
+                }
             } else {
                 Result.Error("Empty response body")
             }

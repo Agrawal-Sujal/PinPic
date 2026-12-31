@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -305,11 +306,18 @@ fun MapScreen(
         }
     }
 
-    val mapProperties = remember(hasLocationPermission) {
+    val mapProperties = remember(hasLocationPermission, mapJson) {
         MapProperties(
             mapStyleOptions = MapStyleOptions.loadRawResourceStyle(context, mapJson),
             isMyLocationEnabled = hasLocationPermission
         )
+    }
+
+    LaunchedEffect(cameraPositionState) {
+        snapshotFlow { cameraPositionState.position }
+            .collect {
+                reportCamera(cameraPositionState, viewModel)
+            }
     }
 
     val mapUiSettings = remember {
@@ -446,8 +454,6 @@ fun MapScreen(
                     }
                 }
             ) {
-                reportCamera(cameraPositionState, viewModel)
-
                 renderedNodes.forEach { node ->
                     key(node.id) {
                         if (node.isCluster) {

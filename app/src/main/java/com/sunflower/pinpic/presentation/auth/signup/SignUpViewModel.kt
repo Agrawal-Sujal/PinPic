@@ -20,6 +20,7 @@ import com.sunflower.pinpic.presentation.common.SnackbarController
 import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.presentation.auth.GoogleAuthManager
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
+import com.sunflower.pinpic.worker.SyncScheduler
 import kotlinx.coroutines.flow.firstOrNull
 
 @HiltViewModel
@@ -27,7 +28,8 @@ class SignUpViewModel @Inject constructor(
     private val registerUseCase: RegisterUseCase,
     private val googleSignInUseCase: GoogleSignInUseCase,
     private val googleAuthManager: GoogleAuthManager,
-    private val dataStoreManager: DataStoreManager
+    private val dataStoreManager: DataStoreManager,
+    private val syncScheduler: SyncScheduler
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -72,6 +74,7 @@ class SignUpViewModel @Inject constructor(
     private fun performSignUp() {
         if (_uiState.value.passwordText != _uiState.value.confirmPasswordText) {
             _uiState.update { it.copy(errorMessage = "Passwords do not match") }
+            viewModelScope.launch { SnackbarController.sendEvent("Passwords do not match") }
             return
         }
 
@@ -101,6 +104,7 @@ class SignUpViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoading = false) }
                 when (result) {
                     is Result.Success -> {
+                        syncScheduler.scheduleSync()
                         val username = dataStoreManager.usernameFlow.firstOrNull()
                         if (username.isNullOrEmpty()) {
                             _sideEffect.send(AuthSideEffect.NavigateToUsernameSetup)

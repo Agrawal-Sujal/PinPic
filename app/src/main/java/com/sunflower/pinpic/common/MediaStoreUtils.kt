@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.net.URI
+import java.util.concurrent.TimeUnit
 
 data class SavePhotosResult(
     val savedCount: Int,
@@ -25,7 +26,12 @@ object MediaStoreUtils {
 
     private const val TAG = "MediaStoreUtils"
 
-    private val httpClient by lazy { OkHttpClient() }
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val MIME_TO_EXT = mapOf(
         "image/jpeg" to "jpg",

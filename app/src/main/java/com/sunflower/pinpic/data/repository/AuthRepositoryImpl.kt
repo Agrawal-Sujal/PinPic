@@ -53,10 +53,13 @@ class AuthRepositoryImpl @Inject constructor(
                     userId = userIdStr
                 )
                 // If we don't have the device ID, trigger the request to get it and store it in DataStore
-                deviceRepository.getOrRegisterDeviceId(
+                val deviceResult = deviceRepository.getOrRegisterDeviceId(
                     jwtToken = result.data.jwt,
                     userId = userIdStr
                 )
+                if (deviceResult.isNullOrBlank()) {
+                    Log.w("AuthRepositoryImpl", "Device registration failed after login")
+                }
                 Result.Success(Unit)
             }
             is Result.Error -> Result.Error(result.message)
@@ -64,9 +67,6 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun register(email: String, password: String): Result<Unit> {
-        // If we don't have the device ID, trigger the request to get it and store it in DataStore
-        deviceRepository.getOrRegisterDeviceId()
-
         return parseResponse {
             api.register(RegisterRequest(email, password))
         }
@@ -88,10 +88,13 @@ class AuthRepositoryImpl @Inject constructor(
                     userId = userIdStr
                 )
                 // If we don't have the device ID, trigger the request to get it and store it in DataStore
-                deviceRepository.getOrRegisterDeviceId(
+                val deviceResult = deviceRepository.getOrRegisterDeviceId(
                     jwtToken = result.data.jwt,
                     userId = userIdStr
                 )
+                if (deviceResult.isNullOrBlank()) {
+                    Log.w("AuthRepositoryImpl", "Device registration failed after login")
+                }
                 Result.Success(Unit)
             }
             is Result.Error -> Result.Error(result.message)
