@@ -11,6 +11,7 @@ data class UserClusterLocation(
 
 @Serializable
 data class UserClusterResponse(
+    // Opaque key: either a numeric cluster ID ("123") or a synthetic singleton photo pin ("photo_456")
     val clusterId: String,
     val userId: Long,
     val location: UserClusterLocation? = null,

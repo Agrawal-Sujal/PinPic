@@ -6,6 +6,8 @@ import com.sunflower.pinpic.data.remote.dto.ErrorResponse
 import kotlinx.serialization.json.Json
 import retrofit2.Response
 
+private val errorJson = Json { ignoreUnknownKeys = true }
+
 suspend fun <T> parseResponse(
     apiCall: suspend () -> Response<T>
 ): Result<T> {
@@ -29,7 +31,7 @@ suspend fun <T> parseResponse(
 
             val errorMessage = try {
                 if (errorBody != null) {
-                    val errorResponse = Json.decodeFromString<ErrorResponse>(errorBody)
+                    val errorResponse = errorJson.decodeFromString<ErrorResponse>(errorBody)
                     errorResponse.error
                 } else {
                     "Unknown error"

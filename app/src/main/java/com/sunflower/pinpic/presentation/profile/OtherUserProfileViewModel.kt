@@ -81,8 +81,8 @@ class OtherUserProfileViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             userId = user.id.toString(),
-                            name = user.name ?: user.username,
-                            username = user.username,
+                            name = user.name?.takeIf { it.isNotBlank() } ?: user.username ?: "",
+                            username = user.username ?: "",
                             pictureUrl = user.pictureUrl ?: "",
                             followerCount = user.followerCount,
                             followingCount = user.followingCount,
