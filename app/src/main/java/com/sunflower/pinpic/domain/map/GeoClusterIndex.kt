@@ -64,7 +64,11 @@ class GeoClusterIndex private constructor(
     fun getChildren(clusterId: Long): List<ClusterNode> {
         val node = nodesById[clusterId] ?: return emptyList()
         val ids = node.childIds ?: return emptyList()
-        return ids.map { nodesById[it]!! }
+        return buildList(ids.size) {
+            for (id in ids) {
+                nodesById[id]?.let(::add)
+            }
+        }
     }
 
     /** Fully expands a cluster down to its leaf points (e.g. for "show all N here" list view). */
@@ -94,12 +98,13 @@ class GeoClusterIndex private constructor(
      * Safe to call repeatedly as new points stream in (e.g. from dummy/live data on a timer).
      */
     fun addPoint(point: Cluster) {
+        val loc = point.location ?: return
         val id = nextIdCounter++
         val count = if (point.photoCount > 0) point.photoCount else (point.photos?.size?.takeIf { it > 0 } ?: 1)
         val leaf = ClusterNode(
             id = id,
-            lat = point.location?.latitude!!,
-            lon = point.location.longitude,
+            lat = loc.latitude,
+            lon = loc.longitude,
             count = count,
             zoom = maxZoom + 1,
             pointId = point.localClusterId.toString(),
@@ -113,7 +118,7 @@ class GeoClusterIndex private constructor(
             layer.nodes.add(leaf)
             // Layers are built from (lon, lat) arrays — see build() below — so insert() must be
             // called with the same axis order the tree was built with.
-            layer.tree.insert(newIndex, point.location.longitude, point.location.latitude)
+            layer.tree.insert(newIndex, loc.longitude, loc.latitude)
         }
     }
 
@@ -146,12 +151,13 @@ class GeoClusterIndex private constructor(
                 val thumbnailUrl:String?
             )
 
-            var current: List<Working> = points.map { p ->
+            var current: List<Working> = points.mapNotNull { p ->
+                val loc = p.location ?: return@mapNotNull null
                 val count = if (p.photoCount > 0) p.photoCount else (p.photos?.size?.takeIf { it > 0 } ?: 1)
                 Working(
                     id = nextId(),
-                    x = lngX(p.location?.longitude!!),
-                    y = latY(p.location.latitude),
+                    x = lngX(loc.longitude),
+                    y = latY(loc.latitude),
                     count = count,
                     pointId = p.localClusterId.toString(),
                     childIds = null,

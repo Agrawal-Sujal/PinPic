@@ -10,6 +10,7 @@ import androidx.annotation.RequiresApi
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.maps.model.LatLng
+import com.sunflower.pinpic.common.ImageUtils
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.data.remote.api.LocationApi
 import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
@@ -141,8 +142,24 @@ class MapViewModel @Inject constructor(
         return clusterNodes
     }
 
-    suspend fun getPhotosForNode(clusterId: Long): List<Photo> {
-        return localPhotoRepository.getPhotosOfCluster(clusterId.toInt())
+    suspend fun getPhotosForNode(nodeId: Long): List<Photo> {
+        val leaves = mapClusteringSystem.getLeaves(nodeId)
+        val clusterIds = leaves.mapNotNull { it.pointId?.toIntOrNull() }.distinct()
+        if (clusterIds.isEmpty()) return emptyList()
+        val photos = mutableListOf<Photo>()
+        for (clusterId in clusterIds) {
+            photos.addAll(localPhotoRepository.getPhotosOfCluster(clusterId))
+        }
+        return photos.distinctBy { it.localPhotoId }
+    }
+
+    suspend fun getPhotosAndClusterForNode(nodeId: Long): Pair<List<Photo>, Cluster?> {
+        val leaves = mapClusteringSystem.getLeaves(nodeId)
+        val firstClusterId = leaves.firstNotNullOfOrNull { it.pointId?.toIntOrNull() }
+        val cluster = firstClusterId?.let { id ->
+            localPhotoRepository.getUnMergedCluster().find { it.localClusterId == id }
+        }
+        return Pair(getPhotosForNode(nodeId), cluster)
     }
 
 
@@ -182,6 +199,7 @@ class MapViewModel @Inject constructor(
 
             val finalDateStr = dateStr ?: defaultDateFormatter.format(now)
             val finalTimeStr = timeStr ?: defaultTimeFormatter.format(now)
+            val finalTakenAt = "$finalDateStr $finalTimeStr"
 
             // 1. Create a cluster first
             val emptyCluster = Cluster(
@@ -198,20 +216,32 @@ class MapViewModel @Inject constructor(
             var sumLng = 0.0
 
             val userId = dataStoreManager.userIdFlow.first()
+            val picturesDir = (context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir).apply {
+                mkdirs()
+            }
 
             // 2. Iterate through URIs and add photos
-            uris.forEach { uri ->
+            uris.forEachIndexed { index, uri ->
                 try {
-                    val inputStream = resolver.openInputStream(uri) ?: return@forEach
-                    val picturesDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-
-                    val fileName = "PinPic-Import-${filePrefixFormatter.format(Date())}.jpg"
+                    val fileName = "PinPic-Import-${filePrefixFormatter.format(Date())}-$index.jpg"
                     val destFile = File(picturesDir, fileName)
 
-                    FileOutputStream(destFile).use { outputStream ->
-                        inputStream.copyTo(outputStream)
+                    val inputStream = resolver.openInputStream(uri) ?: return@forEachIndexed
+                    inputStream.use { input ->
+                        FileOutputStream(destFile).use { outputStream ->
+                            input.copyTo(outputStream)
+                        }
                     }
-                    inputStream.close()
+
+                    val variants = if (destFile.exists()) {
+                        ImageUtils.generateVariants(
+                            context = context,
+                            originalUriString = destFile.absolutePath,
+                            photoKey = fileName
+                        )
+                    } else {
+                        null
+                    }
 
                     val location = Location(
                         latitude = latLng.latitude,
@@ -223,10 +253,12 @@ class MapViewModel @Inject constructor(
                     val photo = Photo(
                         userId = userId ?: "unknown",
                         photoName = fileName,
-                        takenAt = finalDateStr,
-                        editedAt = finalDateStr,
+                        takenAt = finalTakenAt,
+                        editedAt = finalTakenAt,
                         location = location,
                         photoUrl = destFile.absolutePath,
+                        previewPhotoUrl = variants?.previewPath,
+                        lowerResolutionPhotoUrl = variants?.thumbnailPath
                     )
 
                     val photoId = localPhotoRepository.savePhoto(photo)
@@ -235,6 +267,8 @@ class MapViewModel @Inject constructor(
 
                     sumLat += latLng.latitude
                     sumLng += latLng.longitude
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }

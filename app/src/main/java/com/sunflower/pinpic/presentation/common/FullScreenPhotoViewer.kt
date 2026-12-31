@@ -59,12 +59,25 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 
+fun resolvePhotoModel(pathOrUrl: String): Any {
+    return if (
+        pathOrUrl.startsWith("http://", ignoreCase = true) ||
+        pathOrUrl.startsWith("https://", ignoreCase = true) ||
+        pathOrUrl.startsWith("content://", ignoreCase = true) ||
+        pathOrUrl.startsWith("file://", ignoreCase = true)
+    ) {
+        pathOrUrl
+    } else {
+        File(pathOrUrl)
+    }
+}
+
 @Composable
 fun FullScreenPhotoViewer(
     photos: List<Photo>,
     initialPageIndex: Int,
     onDismissRequest: () -> Unit,
-    onDeletePhoto: (Photo) -> Unit,
+    onDeletePhoto: ((Photo) -> Unit)? = null,
     onEditPhoto: ((Photo) -> Unit)? = null
 ) {
     val pagerState = rememberPagerState(
@@ -137,7 +150,7 @@ fun FullScreenPhotoViewer(
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val photo = photos[page]
-                    val model = File(photo.photoUrl)
+                    val model = resolvePhotoModel(photo.photoUrl)
                     
                     AsyncImage(
                         model = model,
@@ -230,8 +243,10 @@ fun FullScreenPhotoViewer(
                                 onEditPhoto(photos[pagerState.currentPage])
                             }
                         }
-                        BottomBarAction(icon = Icons.Outlined.Delete, text = "Delete") {
-                            showDeleteConfirmDialog = true
+                        if (onDeletePhoto != null) {
+                            BottomBarAction(icon = Icons.Outlined.Delete, text = "Delete") {
+                                showDeleteConfirmDialog = true
+                            }
                         }
                         BottomBarAction(icon = Icons.Outlined.Info, text = "Info") {
                             showInfoDialog = true
@@ -242,7 +257,7 @@ fun FullScreenPhotoViewer(
         }
     }
     
-    if (showDeleteConfirmDialog) {
+    if (showDeleteConfirmDialog && onDeletePhoto != null) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
             title = { Text("Delete Photo") },

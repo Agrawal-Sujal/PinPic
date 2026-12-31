@@ -3,6 +3,7 @@ package com.sunflower.pinpic.presentation.auth.username
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sunflower.pinpic.common.Result
+import com.sunflower.pinpic.domain.repository.AuthRepository
 import com.sunflower.pinpic.domain.usecase.SetUsernameUseCase
 import com.sunflower.pinpic.presentation.common.SnackbarController
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
@@ -18,6 +19,7 @@ import javax.inject.Inject
 @HiltViewModel
 class UsernameViewModel @Inject constructor(
     private val setUsernameUseCase: SetUsernameUseCase,
+    private val authRepository: AuthRepository,
     private val dataStoreManager: DataStoreManager
 ) : ViewModel() {
 
@@ -54,7 +56,7 @@ class UsernameViewModel @Inject constructor(
 
     private fun performChangeAccount() {
         viewModelScope.launch {
-            dataStoreManager.clearAuthInfo()
+            authRepository.logout()
             _sideEffect.send(UsernameSideEffect.NavigateToLogin)
         }
     }

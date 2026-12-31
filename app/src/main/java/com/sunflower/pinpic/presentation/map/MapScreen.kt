@@ -477,16 +477,14 @@ fun MapScreen(
                                 viewModel = viewModel,
                                 onClick = {
                                     coroutineScope.launch {
-//                                        val (photos, cluster) = viewModel.getPhotosAndClusterForNode(node.id)
-//                                        if (photos.isNotEmpty()) {
-//                                            showGallerySheet = false
-//                                            addPhotoMode = AddPhotoMode.NONE
-//                                            val photo = photos.first()
-//                                            selectedClusterPhotos = photos
-//                                            selectedCluster = cluster
-//                                            isClusterClick = false
-//
-//                                        }
+                                        val (photos, cluster) = viewModel.getPhotosAndClusterForNode(node.id)
+                                        if (photos.isNotEmpty()) {
+                                            showGallerySheet = false
+                                            addPhotoMode = AddPhotoMode.NONE
+                                            selectedClusterPhotos = photos
+                                            selectedCluster = cluster
+                                            isClusterClick = false
+                                        }
                                     }
                                 },
                                 color = MaterialTheme.colorScheme.secondary
