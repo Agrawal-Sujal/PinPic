@@ -111,6 +111,8 @@ class ImportPhotosUseCase @Inject constructor(
                     val clusterId = photoRepository.saveCluster(cluster)
                     photoRepository.addPhotosInCluster(listOf(savedPhoto), cluster.copy(localClusterId = clusterId))
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {

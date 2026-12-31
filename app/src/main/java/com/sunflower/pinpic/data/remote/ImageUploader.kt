@@ -4,14 +4,16 @@ import android.content.Context
 import android.net.Uri
 import com.sunflower.pinpic.data.remote.api.S3Api
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okio.BufferedSink
+import okio.source
 import java.io.File
-import java.io.InputStream
 import javax.inject.Inject
 
 class ImageUploader @Inject constructor(
@@ -38,38 +40,44 @@ class ImageUploader @Inject constructor(
                 }
                 val mediaType = mimeType.toMediaTypeOrNull()
 
-                // 2. Read bytes from Uri or File
-                val inputStream: InputStream? = try {
-                    context.contentResolver.openInputStream(imageUri)
-                } catch (_: Exception) {
-                    null
-                } ?: run {
-                    val path = imageUri.path ?: imageUri.toString()
-                    val file = File(path)
-                    if (file.exists()) file.inputStream() else null
+                // 2. Stream directly from File or ContentResolver without loading whole file into RAM
+                val localFile = when (imageUri.scheme) {
+                    null, "file" -> (imageUri.path ?: imageUri.toString()).let(::File).takeIf(File::exists)
+                    else -> null
                 }
-                val bytes = inputStream?.use { it.readBytes() }
-                    ?: throw IllegalArgumentException("Could not read file from URI: $imageUri")
+                val requestBody: RequestBody = if (localFile != null) {
+                    localFile.asRequestBody(mediaType)
+                } else {
+                    val contentLength = try {
+                        context.contentResolver.openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
+                    } catch (_: Exception) {
+                        -1L
+                    }
+                    object : RequestBody() {
+                        override fun contentType(): MediaType? = mediaType
+                        override fun contentLength(): Long = contentLength
+                        override fun writeTo(sink: BufferedSink) {
+                            val stream = context.contentResolver.openInputStream(imageUri)
+                                ?: throw IllegalArgumentException("Could not open stream for URI: $imageUri")
+                            stream.use { input ->
+                                input.source().use { source ->
+                                    sink.writeAll(source)
+                                }
+                            }
+                        }
+                    }
+                }
 
-                // 3. Create raw RequestBody (no MultipartBody.Part)
-                val requestBody = bytes.toRequestBody(mediaType)
-
+                // 3. Send directly to the pre-signed destination
                 val response = s3Api.uploadToPresignedUrl(
                     uploadUrl = presignedUrl,
                     contentType = mimeType,
                     imageBody = requestBody
                 )
 
-
-                // 4. Send directly to the pre-signed destination
-//                val request = Request.Builder()
-//                    .url(presignedUrl)
-//                    .put(requestBody)
-//                    .build()
-//
-//                val response = okHttpClient.newCall(request).execute()
-
                 response.isSuccessful
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 false

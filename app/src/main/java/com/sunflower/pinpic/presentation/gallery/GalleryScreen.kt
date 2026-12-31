@@ -598,7 +598,7 @@ fun GalleryPhotoItem(
                 onLongClick = onLongClick
             )
     ) {
-        val model = File(photo.effectivePreview)
+        val model = com.sunflower.pinpic.presentation.common.resolvePhotoModel(photo.effectivePreview)
 
         AsyncImage(
             model = model,

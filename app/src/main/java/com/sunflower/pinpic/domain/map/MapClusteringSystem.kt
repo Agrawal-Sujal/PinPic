@@ -47,4 +47,12 @@ class MapClusteringSystem @Inject constructor(
     fun getClusters(bbox: BBox, zoom: Int): List<ClusterNode> {
         return index?.getClusters(bbox, zoom) ?: emptyList()
     }
+
+    fun getLeaves(nodeId: Long): List<ClusterNode> {
+        return index?.getLeaves(nodeId) ?: emptyList()
+    }
+
+    fun clear() {
+        index = null
+    }
 }

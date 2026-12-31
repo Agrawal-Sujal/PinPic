@@ -431,7 +431,7 @@ fun OtherUserProfileScreen(
             photos = domainPhotos,
             initialPageIndex = selectedPhotoIndex!!,
             onDismissRequest = { selectedPhotoIndex = null },
-            onDeletePhoto = {}
+            onDeletePhoto = null
         )
     }
 

@@ -16,6 +16,7 @@ import com.sunflower.pinpic.data.remote.dto.LoginRequest
 import com.sunflower.pinpic.data.remote.dto.RegisterRequest
 import com.sunflower.pinpic.data.remote.dto.SetUsernameRequest
 import com.sunflower.pinpic.data.remote.parseResponse
+import com.sunflower.pinpic.domain.map.MapClusteringSystem
 import com.sunflower.pinpic.domain.repository.AuthRepository
 import com.sunflower.pinpic.domain.repository.DeviceRepository
 import com.sunflower.pinpic.worker.SyncScheduler
@@ -32,6 +33,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val deviceRepository: DeviceRepository,
     private val appDatabase: AppDatabase,
     private val syncScheduler: SyncScheduler,
+    private val mapClusteringSystem: MapClusteringSystem,
     @ApplicationContext private val context: Context
 ) : AuthRepository {
 
@@ -137,12 +139,23 @@ class AuthRepositoryImpl @Inject constructor(
             context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { dir ->
                 if (dir.exists()) dir.listFiles()?.forEach { it.deleteRecursively() }
             }
+            val previewsDir = File(context.filesDir, "previews")
+            if (previewsDir.exists()) {
+                previewsDir.listFiles()?.forEach { it.deleteRecursively() }
+            }
             val thumbnailsDir = File(context.filesDir, "thumbnails")
             if (thumbnailsDir.exists()) {
                 thumbnailsDir.listFiles()?.forEach { it.deleteRecursively() }
             }
         } catch (e: Exception) {
             Log.w("AuthRepositoryImpl", "Failed to clear local media files on logout", e)
+        }
+
+        // 3b. Clear in-memory map cluster index
+        try {
+            mapClusteringSystem.clear()
+        } catch (e: Exception) {
+            Log.w("AuthRepositoryImpl", "Failed to clear map clustering index on logout", e)
         }
 
         // 4. Clear Coil image caches

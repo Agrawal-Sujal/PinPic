@@ -82,7 +82,9 @@ fun MainScreen(
             backStack = backStack,
             onBack = {
                 backStack.removeLastOrNull()
-                if (currentTab != MainTab.Gallery) backStack.add(MainTab.Gallery)
+                if (backStack.isEmpty() && currentTab.value != MainTab.Gallery) {
+                    backStack.add(MainTab.Gallery)
+                }
             },
             entryProvider = entryProvider {
                 entry<MainTab.Map> {

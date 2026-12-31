@@ -15,8 +15,17 @@ import com.sunflower.pinpic.domain.repository.PhotoRepository
 import com.sunflower.pinpic.worker.SyncScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import java.time.Instant
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
+
+private fun currentUtcIsoTimestamp(): String {
+    val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+    formatter.timeZone = TimeZone.getTimeZone("UTC")
+    return formatter.format(Date())
+}
 
 class LocalPhotoRepository @Inject constructor(
     private val dao: PhotoDao,
@@ -120,7 +129,7 @@ class LocalPhotoRepository @Inject constructor(
     override suspend fun updatePhotosVisibility(photos: List<Photo>, visibility: Visibility): Boolean {
         if (photos.isEmpty()) return true
         return try {
-            val now = Instant.now().toString()
+            val now = currentUtcIsoTimestamp()
             val photoIds = photos.map { it.localPhotoId }
             dao.updatePhotosVisibility(photoIds, visibility, now)
 
@@ -219,7 +228,7 @@ class LocalPhotoRepository @Inject constructor(
         resetDate: Boolean
     ): Boolean {
         return try {
-            val now = Instant.now().toString()
+            val now = currentUtcIsoTimestamp()
             val existing = dao.getPhotoById(photo.localPhotoId) ?: return false
 
             // Track location edit / reset

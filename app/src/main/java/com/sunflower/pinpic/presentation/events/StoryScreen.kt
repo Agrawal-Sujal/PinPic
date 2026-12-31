@@ -168,7 +168,7 @@ fun StoryScreen(
                     photos = collection.photos,
                     initialPageIndex = selectedPhotoIndex!!,
                     onDismissRequest = { selectedPhotoIndex = null },
-                    onDeletePhoto = {}
+                    onDeletePhoto = null
                 )
             }
         }

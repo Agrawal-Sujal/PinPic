@@ -34,6 +34,7 @@ import com.sunflower.pinpic.data.remote.dto.SyncIdMappingDto
 import com.sunflower.pinpic.data.remote.dto.SyncPushRequest
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.text.SimpleDateFormat
@@ -55,13 +56,15 @@ class SyncWorker @AssistedInject constructor(
 
     private data class PushOutcome(
         val shouldRetry: Boolean,
-        val hadSkippedPhotos: Boolean = false
+        val hadSkippedPhotos: Boolean = false,
+        val isFatalClientError: Boolean = false
     )
 
     private data class DownloadedPhotoPaths(
         val photoPath: String,
         val previewPath: String?,
-        val thumbnailPath: String?
+        val thumbnailPath: String?,
+        val photoDownloaded: Boolean
     )
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
@@ -103,21 +106,35 @@ class SyncWorker @AssistedInject constructor(
 
             // Phase 1: Push pending local changes in 4 ordered stages
             val pushOutcome = pushLocalChanges(authHeader, deviceId)
+            if (pushOutcome.isFatalClientError && runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                Log.e(TAG, "Push failed with client error after $runAttemptCount attempts; stopping retries.")
+                return Result.failure()
+            }
             if (pushOutcome.shouldRetry) {
                 return Result.retry()
             }
 
             // Phase 2: Pull cloud deltas with echo suppression
             Log.i(TAG, "Push phase completed. Starting pull sync phase...")
-            pullDeltasFromCloud(authHeader, deviceId)
+            val pullSucceeded = pullDeltasFromCloud(authHeader, deviceId)
+            if (!pullSucceeded) {
+                Log.w(TAG, "Pull sync phase encountered errors; scheduling retry.")
+                return Result.retry()
+            }
 
             if (pushOutcome.hadSkippedPhotos) {
+                if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+                    Log.e(TAG, "Some photo uploads kept failing after $runAttemptCount attempts; stopping retries.")
+                    return Result.failure()
+                }
                 Log.w(TAG, "Some photo uploads were skipped due to errors; scheduling retry.")
                 return Result.retry()
             }
 
             Log.i(TAG, "Sync cycle finished successfully.")
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error executing sync operation: ${e.message}", e)
             Result.retry()
@@ -176,8 +193,9 @@ class SyncWorker @AssistedInject constructor(
                 SyncPushRequest(deviceId = deviceId, clusters = clustersToSend)
             )
             if (!pushResponse.isSuccessful || pushResponse.body() == null) {
-                Log.e(TAG, "Cluster upsert push failed: HTTP ${pushResponse.code()}")
-                return PushOutcome(shouldRetry = true)
+                val code = pushResponse.code()
+                Log.e(TAG, "Cluster upsert push failed: HTTP $code")
+                return PushOutcome(shouldRetry = true, isFatalClientError = isNonRetryableClientError(code))
             }
 
             reconcileClusters(
@@ -286,6 +304,8 @@ class SyncWorker @AssistedInject constructor(
                             )
                         }
                         Log.d(TAG, "S3 upload step completed for photo $localId, photoUrl=$photoUrl")
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Error during S3 upload for photo $localId", e)
                         skippedPhotoIds.add(localId)
@@ -341,8 +361,13 @@ class SyncWorker @AssistedInject constructor(
                 SyncPushRequest(deviceId = deviceId, photos = photosToSend)
             )
             if (!pushResponse.isSuccessful || pushResponse.body() == null) {
-                Log.e(TAG, "Photo upsert push failed: HTTP ${pushResponse.code()}")
-                return PushOutcome(shouldRetry = true, hadSkippedPhotos = skippedPhotoIds.isNotEmpty())
+                val code = pushResponse.code()
+                Log.e(TAG, "Photo upsert push failed: HTTP $code")
+                return PushOutcome(
+                    shouldRetry = true,
+                    hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+                    isFatalClientError = isNonRetryableClientError(code)
+                )
             }
 
             val mappedLocalPhotoIds = reconcilePhotos(
@@ -420,8 +445,13 @@ class SyncWorker @AssistedInject constructor(
                 SyncPushRequest(deviceId = deviceId, photos = photosToSend)
             )
             if (!pushResponse.isSuccessful || pushResponse.body() == null) {
-                Log.e(TAG, "Photo delete push failed: HTTP ${pushResponse.code()}")
-                return PushOutcome(shouldRetry = true, hadSkippedPhotos = skippedPhotoIds.isNotEmpty())
+                val code = pushResponse.code()
+                Log.e(TAG, "Photo delete push failed: HTTP $code")
+                return PushOutcome(
+                    shouldRetry = true,
+                    hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+                    isFatalClientError = isNonRetryableClientError(code)
+                )
             }
 
             val filesToPurge = mutableListOf<PhotoEntity>()
@@ -470,8 +500,13 @@ class SyncWorker @AssistedInject constructor(
                 SyncPushRequest(deviceId = deviceId, clusters = clustersToSend)
             )
             if (!pushResponse.isSuccessful || pushResponse.body() == null) {
-                Log.e(TAG, "Cluster delete push failed: HTTP ${pushResponse.code()}")
-                return PushOutcome(shouldRetry = true, hadSkippedPhotos = skippedPhotoIds.isNotEmpty())
+                val code = pushResponse.code()
+                Log.e(TAG, "Cluster delete push failed: HTTP $code")
+                return PushOutcome(
+                    shouldRetry = true,
+                    hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+                    isFatalClientError = isNonRetryableClientError(code)
+                )
             }
 
             appDatabase.withTransaction {
@@ -592,8 +627,9 @@ class SyncWorker @AssistedInject constructor(
         val previewFile = File(previewsDir, "prev_pull_${globalPhotoId}.webp")
         val thumbnailFile = File(thumbnailsDir, "thumb_pull_${globalPhotoId}.webp")
 
+        var photoDownloaded = p.photoUrl.isNullOrBlank()
         p.photoUrl?.let { url ->
-            imageDownloader.downloadPhotoToFile(url, destFile)
+            photoDownloaded = imageDownloader.downloadPhotoToFile(url, destFile) && destFile.exists()
         }
         var localPreviewPath: String? = null
         p.previewUrl?.let { url ->
@@ -610,11 +646,12 @@ class SyncWorker @AssistedInject constructor(
         return DownloadedPhotoPaths(
             photoPath = destFile.absolutePath,
             previewPath = localPreviewPath,
-            thumbnailPath = localThumbnailPath
+            thumbnailPath = localThumbnailPath,
+            photoDownloaded = photoDownloaded
         )
     }
 
-    private suspend fun pullDeltasFromCloud(authHeader: String, deviceId: String) {
+    private suspend fun pullDeltasFromCloud(authHeader: String, deviceId: String): Boolean {
         val pullBatchSize = 100
         val picturesDir = (applicationContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
             ?: applicationContext.filesDir).apply { mkdirs() }
@@ -635,14 +672,16 @@ class SyncWorker @AssistedInject constructor(
                     limit = pullBatchSize,
                     deviceId = deviceId
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Delta pull request failed: ${e.message}", e)
-                break
+                return false
             }
 
             if (!pullResponse.isSuccessful || pullResponse.body() == null) {
                 Log.e(TAG, "Delta pull returned HTTP ${pullResponse.code()}")
-                break
+                return false
             }
 
             val body = pullResponse.body()!!
@@ -655,7 +694,7 @@ class SyncWorker @AssistedInject constructor(
                 dataStoreManager.saveLastSyncedRevision(0L)
                 if (hasResetOnce) {
                     Log.e(TAG, "Server requested reset twice in one sync cycle. Aborting pull.")
-                    return
+                    return false
                 }
                 hasResetOnce = true
                 continue
@@ -666,26 +705,36 @@ class SyncWorker @AssistedInject constructor(
 
             if (clusters.isEmpty() && photos.isEmpty()) {
                 Log.i(TAG, "No new deltas from cloud.")
-                break
+                return true
             }
 
             Log.i(TAG, "Applying ${clusters.size} cluster deltas and ${photos.size} photo deltas.")
 
             // Pre-download variants for new external photos outside the DB transaction
             val downloadedByGlobalId = mutableMapOf<Long, DownloadedPhotoPaths>()
+            var batchHadDownloadFailure = false
             for (p in photos) {
                 if (p.isEcho || p.isDeleted) continue
                 val existing = photoDao.getPhotoByGlobalPhotoId(p.photoId)
                 if (existing != null) continue
                 try {
-                    downloadedByGlobalId[p.photoId] = downloadVariantsForPhoto(
+                    val paths = downloadVariantsForPhoto(
                         p = p,
                         picturesDir = picturesDir,
                         previewsDir = previewsDir,
                         thumbnailsDir = thumbnailsDir
                     )
+                    if (paths.photoDownloaded) {
+                        downloadedByGlobalId[p.photoId] = paths
+                    } else {
+                        Log.w(TAG, "Original download failed for pulled photo ${p.photoId}; deferring cursor advance")
+                        batchHadDownloadFailure = true
+                    }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error downloading variants for photo ${p.photoId}: ${e.message}", e)
+                    batchHadDownloadFailure = true
                 }
             }
 
@@ -702,8 +751,12 @@ class SyncWorker @AssistedInject constructor(
 
                         if (c.isDeleted) {
                             if (existing != null) {
-                                photoDao.unlinkPhotosFromCluster(existing.localClusterId)
-                                photoDao.purgeClusterById(existing.localClusterId)
+                                if (existing.syncStatus == SyncStatus.PENDING) {
+                                    photoDao.updateClusterRevision(globalClusterId, c.revision)
+                                } else {
+                                    photoDao.unlinkPhotosFromCluster(existing.localClusterId)
+                                    photoDao.purgeClusterById(existing.localClusterId)
+                                }
                             }
                         } else if (c.isEcho) {
                             if (existing != null) {
@@ -786,8 +839,12 @@ class SyncWorker @AssistedInject constructor(
 
                         if (p.isDeleted) {
                             if (existing != null) {
-                                filesToPurge.add(existing)
-                                photoDao.purgePhotoById(existing.localPhotoId)
+                                if (existing.syncStatus == SyncStatus.PENDING) {
+                                    photoDao.updatePhotoRevision(globalPhotoId, p.revision)
+                                } else {
+                                    filesToPurge.add(existing)
+                                    photoDao.purgePhotoById(existing.localPhotoId)
+                                }
                             }
                         } else if (p.isEcho) {
                             if (existing != null) {
@@ -840,6 +897,9 @@ class SyncWorker @AssistedInject constructor(
                                 }
                             } else {
                                 val downloaded = downloadedByGlobalId[globalPhotoId]
+                                if (downloaded == null && !p.photoUrl.isNullOrBlank()) {
+                                    continue
+                                }
                                 val currentDateStr = defaultDateFormatter.format(Date())
                                 val safeName = (p.name ?: "photo").replace("[^a-zA-Z0-9._-]".toRegex(), "_")
                                 val fallbackPath = File(picturesDir, "PinPic-Pull-$globalPhotoId-$safeName.jpg").absolutePath
@@ -889,15 +949,23 @@ class SyncWorker @AssistedInject constructor(
             }
 
             filesToPurge.forEach { purgeLocalPhotoFiles(it) }
+            if (batchHadDownloadFailure) {
+                return false
+            }
             dataStoreManager.saveLastSyncedRevision(body.nextCursor)
 
             if (!body.hasMore) {
-                break
+                return true
             }
         }
     }
 
+    private fun isNonRetryableClientError(code: Int): Boolean {
+        return code in 400..499 && code != 401 && code != 408 && code != 429
+    }
+
     companion object {
+        private const val MAX_RETRY_ATTEMPTS = 5
         const val TAG = "SyncWorker"
         const val UNIQUE_WORK_NAME = "PinPicSyncWork"
         private const val NOTIFICATION_ID = 1001

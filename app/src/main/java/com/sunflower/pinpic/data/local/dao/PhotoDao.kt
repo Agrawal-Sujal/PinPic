@@ -124,7 +124,7 @@ interface PhotoDao {
     @Query("UPDATE photos SET clusterId = :localClusterId WHERE globalClusterId = :globalClusterId")
     suspend fun linkPhotosToLocalCluster(globalClusterId: Long, localClusterId: Int)
 
-    @Query("UPDATE photos SET clusterId = NULL, globalClusterId = NULL WHERE clusterId = :localClusterId")
+    @Query("UPDATE photos SET clusterId = NULL, globalClusterId = NULL WHERE clusterId = :localClusterId AND syncStatus != 'PENDING'")
     suspend fun unlinkPhotosFromCluster(localClusterId: Int)
 
     @Query("UPDATE photos SET isDeleted = 1, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
