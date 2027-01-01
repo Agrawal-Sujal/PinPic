@@ -7,8 +7,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,11 +52,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -88,6 +100,7 @@ fun FullScreenPhotoViewer(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showUiElements by remember { mutableStateOf(true) }
+    var isCurrentPhotoZoomed by remember { mutableStateOf(false) }
     
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -95,6 +108,16 @@ fun FullScreenPhotoViewer(
     // Drag to dismiss state
     val offsetY = remember { Animatable(0f) }
     val dismissThreshold = 600f
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentPhotoZoomed = false
+    }
+
+    LaunchedEffect(isCurrentPhotoZoomed) {
+        if (isCurrentPhotoZoomed && offsetY.value != 0f) {
+            offsetY.animateTo(0f)
+        }
+    }
 
     val progress = (abs(offsetY.value) / dismissThreshold).coerceIn(0f, 1f)
     val scale = 1f - (progress * 0.2f)
@@ -120,50 +143,55 @@ fun FullScreenPhotoViewer(
                         scaleX = scale
                         scaleY = scale
                     }
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                coroutineScope.launch {
-                                    if (abs(offsetY.value) > dismissThreshold * 0.4f) {
-                                        onDismissRequest()
-                                    } else {
-                                        offsetY.animateTo(0f)
+                    .then(
+                        if (!isCurrentPhotoZoomed) {
+                            Modifier.pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        coroutineScope.launch {
+                                            if (abs(offsetY.value) > dismissThreshold * 0.4f) {
+                                                onDismissRequest()
+                                            } else {
+                                                offsetY.animateTo(0f)
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        coroutineScope.launch {
+                                            offsetY.animateTo(0f)
+                                        }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        coroutineScope.launch {
+                                            offsetY.snapTo(offsetY.value + dragAmount)
+                                        }
                                     }
-                                }
-                            },
-                            onDragCancel = {
-                                coroutineScope.launch {
-                                    offsetY.animateTo(0f)
-                                }
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                coroutineScope.launch {
-                                    offsetY.snapTo(offsetY.value + dragAmount)
-                                }
+                                )
                             }
-                        )
-                    }
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    userScrollEnabled = !isCurrentPhotoZoomed,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val photo = photos[page]
                     val model = resolvePhotoModel(photo.photoUrl)
-                    
-                    AsyncImage(
+                    val isCurrentPage = pagerState.currentPage == page
+
+                    ZoomablePhoto(
                         model = model,
-                        contentDescription = "Full Screen Photo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                showUiElements = !showUiElements
+                        isCurrentPage = isCurrentPage,
+                        onToggleUi = { showUiElements = !showUiElements },
+                        onZoomChanged = { zoomed ->
+                            if (pagerState.currentPage == page) {
+                                isCurrentPhotoZoomed = zoomed
                             }
+                        }
                     )
                 }
 
@@ -284,6 +312,161 @@ fun FullScreenPhotoViewer(
             photo = currentPhoto,
             onDismissRequest = { showInfoDialog = false },
             onEditClick = if (onEditPhoto != null) { { onEditPhoto(currentPhoto) } } else null
+        )
+    }
+}
+
+@Composable
+private fun ZoomablePhoto(
+    model: Any,
+    isCurrentPage: Boolean,
+    onToggleUi: () -> Unit,
+    onZoomChanged: (Boolean) -> Unit
+) {
+    val minScale = 1f
+    val maxScale = 5f
+    val doubleTapScale = 2.5f
+
+    val scale = remember { Animatable(1f) }
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val isZoomed by remember {
+        derivedStateOf { scale.value > 1.01f }
+    }
+
+    LaunchedEffect(isZoomed) {
+        onZoomChanged(isZoomed)
+    }
+
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) {
+            scale.snapTo(1f)
+            offsetX.snapTo(0f)
+            offsetY.snapTo(0f)
+        }
+    }
+
+    fun clampOffset(targetOffset: Offset, targetScale: Float, size: IntSize): Offset {
+        val maxX = (size.width * (targetScale - 1f)) / 2f
+        val maxY = (size.height * (targetScale - 1f)) / 2f
+        return Offset(
+            x = targetOffset.x.coerceIn(-maxX, maxX),
+            y = targetOffset.y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .onSizeChanged { containerSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onToggleUi() },
+                    onDoubleTap = { tapOffset ->
+                        coroutineScope.launch {
+                            if (scale.value > 1.01f) {
+                                launch { scale.animateTo(1f) }
+                                launch { offsetX.animateTo(0f) }
+                                launch { offsetY.animateTo(0f) }
+                            } else {
+                                val center = Offset(
+                                    containerSize.width / 2f,
+                                    containerSize.height / 2f
+                                )
+                                val rawOffset = Offset(
+                                    x = (center.x - tapOffset.x) * (doubleTapScale - 1f),
+                                    y = (center.y - tapOffset.y) * (doubleTapScale - 1f)
+                                )
+                                val clamped = clampOffset(rawOffset, doubleTapScale, containerSize)
+                                launch { scale.animateTo(doubleTapScale) }
+                                launch { offsetX.animateTo(clamped.x) }
+                                launch { offsetY.animateTo(clamped.y) }
+                            }
+                        }
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+
+                        if (pressedCount >= 2) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+
+                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                val oldScale = scale.value
+                                val newScale = (oldScale * zoomChange).coerceIn(minScale, maxScale)
+                                val center = Offset(
+                                    containerSize.width / 2f,
+                                    containerSize.height / 2f
+                                )
+                                val centroidOffset = if (centroid != Offset.Unspecified) {
+                                    centroid - center
+                                } else {
+                                    Offset.Zero
+                                }
+                                val scaleRatio = newScale / oldScale
+                                val currentOffset = Offset(offsetX.value, offsetY.value)
+                                val rawOffset =
+                                    (currentOffset - centroidOffset) * scaleRatio + centroidOffset + panChange
+                                val clamped = clampOffset(rawOffset, newScale, containerSize)
+
+                                coroutineScope.launch {
+                                    scale.snapTo(newScale)
+                                    offsetX.snapTo(clamped.x)
+                                    offsetY.snapTo(clamped.y)
+                                }
+
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        } else if (pressedCount == 1 && scale.value > 1.01f) {
+                            val panChange = event.calculatePan()
+                            if (panChange != Offset.Zero) {
+                                val clamped = clampOffset(
+                                    Offset(offsetX.value + panChange.x, offsetY.value + panChange.y),
+                                    scale.value,
+                                    containerSize
+                                )
+                                coroutineScope.launch {
+                                    offsetX.snapTo(clamped.x)
+                                    offsetY.snapTo(clamped.y)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+    ) {
+        AsyncImage(
+            model = model,
+            contentDescription = "Full Screen Photo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    translationX = offsetX.value
+                    translationY = offsetY.value
+                }
         )
     }
 }
