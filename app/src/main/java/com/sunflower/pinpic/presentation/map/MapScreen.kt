@@ -39,6 +39,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +96,7 @@ import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
 import com.sunflower.pinpic.presentation.map.components.AddPhotoBottomSheetContent
 import com.sunflower.pinpic.presentation.map.components.ClusterRadiusControl
 import com.sunflower.pinpic.presentation.map.components.LocationSearchBar
+import com.sunflower.pinpic.presentation.map.components.MapZoomControls
 import com.sunflower.pinpic.presentation.map.components.MarkerIconFactory
 import com.sunflower.pinpic.presentation.map.components.PhotoMapMarker
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +111,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private const val MARKER_CHUNK_SIZE = 10
 private const val MARKER_CHUNK_DELAY_MS = 32L
+private val MAP_CONTROL_BUTTON_SIZE = 46.dp
+private val MAP_CONTROL_SPACING = 12.dp
 
 enum class AddPhotoMode {
     NONE,
@@ -322,7 +326,7 @@ fun MapScreen(
 
     val mapUiSettings = remember {
         MapUiSettings(
-            zoomControlsEnabled = true,
+            zoomControlsEnabled = false,
             mapToolbarEnabled = false,
             myLocationButtonEnabled = false
         )
@@ -537,7 +541,7 @@ fun MapScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Surface(
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(MAP_CONTROL_BUTTON_SIZE),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 4.dp
@@ -597,34 +601,62 @@ fun MapScreen(
 
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                AnimatedVisibility(visible = addPhotoMode == AddPhotoMode.NONE) {
-                    FloatingActionButton(
-                        onClick = {
-                            showGallerySheet = false
-                            selectedClusterPhotos = null
-                            selectedCluster = null
-                            addPhotoMode = AddPhotoMode.SELECT_LOCATION
-                        },
-                        modifier = Modifier.padding(end = 16.dp, bottom = 16.dp),
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = CircleShape
-                    ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "Add Photo"
+                AnimatedVisibility(visible = addPhotoMode != AddPhotoMode.PHOTOS_SELECTED) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        MapZoomControls(
+                            onZoomIn = {
+                                coroutineScope.launch {
+                                    cameraPositionState.animate(
+                                        update = CameraUpdateFactory.zoomIn(),
+                                        durationMs = 250
+                                    )
+                                }
+                            },
+                            onZoomOut = {
+                                coroutineScope.launch {
+                                    cameraPositionState.animate(
+                                        update = CameraUpdateFactory.zoomOut(),
+                                        durationMs = 250
+                                    )
+                                }
+                            },
+                            canZoomIn = cameraPositionState.position.zoom < 21f,
+                            canZoomOut = cameraPositionState.position.zoom > 2f,
+                            buttonSize = MAP_CONTROL_BUTTON_SIZE
                         )
+                        Spacer(modifier = Modifier.height(MAP_CONTROL_SPACING))
                     }
                 }
 
-
-
                 AnimatedVisibility(visible = addPhotoMode == AddPhotoMode.NONE) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        FloatingActionButton(
+                            onClick = {
+                                showGallerySheet = false
+                                selectedClusterPhotos = null
+                                selectedCluster = null
+                                addPhotoMode = AddPhotoMode.SELECT_LOCATION
+                            },
+                            modifier = Modifier.size(MAP_CONTROL_BUTTON_SIZE),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            elevation = FloatingActionButtonDefaults.elevation(
+                                defaultElevation = 4.dp,
+                                pressedElevation = 6.dp
+                            ),
+                            shape = CircleShape
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = "Add Photo"
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(MAP_CONTROL_SPACING))
+                    }
                 }
 
                 AnimatedVisibility(visible = addPhotoMode != AddPhotoMode.PHOTOS_SELECTED) {
@@ -664,9 +696,13 @@ fun MapScreen(
                                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                             }
                         },
-                        modifier = Modifier.padding(end = 16.dp),
+                        modifier = Modifier.size(MAP_CONTROL_BUTTON_SIZE),
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.primary,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 4.dp,
+                            pressedElevation = 6.dp
+                        ),
                         shape = CircleShape
                     ) {
                         Icon(
@@ -675,7 +711,6 @@ fun MapScreen(
                         )
                     }
                 }
-
 
                 val bottomSpacerHeight by androidx.compose.animation.core.animateDpAsState(
                     targetValue = if (addPhotoMode == AddPhotoMode.SELECT_LOCATION || addPhotoMode == AddPhotoMode.LOCATION_SELECTED) {
