@@ -67,6 +67,10 @@ class MapClusteringSystem @Inject constructor(
         return index?.getLeaves(nodeId) ?: emptyList()
     }
 
+    fun getChildren(nodeId: Long): List<ClusterNode> {
+        return index?.getChildren(nodeId) ?: emptyList()
+    }
+
     fun clear() {
         index = null
         _indexVersion.value += 1L
