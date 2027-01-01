@@ -6,6 +6,7 @@ import com.sunflower.pinpic.data.remote.dto.InitiateUploadRequest
 import com.sunflower.pinpic.data.remote.dto.InitiateUploadResponse
 import com.sunflower.pinpic.data.remote.dto.UpdateProfileRequest
 import com.sunflower.pinpic.data.remote.dto.UserClusterResponse
+import com.sunflower.pinpic.data.remote.dto.UserPhotoPageResponse
 import com.sunflower.pinpic.data.remote.dto.UserPhotoResponse
 import com.sunflower.pinpic.data.remote.dto.UserProfileResponse
 import retrofit2.Response
@@ -56,8 +57,10 @@ interface UserApi {
     @GET("users/{userId}/photos")
     suspend fun getUserPhotos(
         @Header("Authorization") bearerToken: String,
-        @Path("userId") userId: String
-    ): Response<List<UserPhotoResponse>>
+        @Path("userId") userId: String,
+        @Query("page") page: Int = 0,
+        @Query("size") size: Int = 24
+    ): Response<UserPhotoPageResponse>
 
     @GET("users/{userId}/clusters")
     suspend fun getUserClusters(

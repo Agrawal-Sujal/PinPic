@@ -22,3 +22,13 @@ data class UserPhotoResponse(
     val originalTakenAt: String? = null
 )
 
+@Serializable
+data class UserPhotoPageResponse(
+    val content: List<UserPhotoResponse> = emptyList(),
+    val page: Int = 0,
+    val size: Int = 24,
+    val totalElements: Long = 0,
+    val totalPages: Int = 0,
+    val hasNext: Boolean = false
+)
+

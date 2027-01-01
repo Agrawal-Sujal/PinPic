@@ -112,13 +112,17 @@ class UserRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun getUserPhotos(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserPhotoResponse>> {
+    override suspend fun getUserPhotos(
+        userId: String,
+        page: Int,
+        size: Int
+    ): Result<com.sunflower.pinpic.data.remote.dto.UserPhotoPageResponse> {
         return try {
             val token = dataStoreManager.jwtTokenFlow.firstOrNull()
                 ?: return Result.Error("Not logged in")
-            val response = userApi.getUserPhotos("Bearer $token", userId)
-            if (response.isSuccessful) {
-                Result.Success(response.body() ?: emptyList())
+            val response = userApi.getUserPhotos("Bearer $token", userId, page, size)
+            if (response.isSuccessful && response.body() != null) {
+                Result.Success(response.body()!!)
             } else {
                 Result.Error("Failed to load user photos")
             }
