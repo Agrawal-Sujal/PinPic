@@ -26,10 +26,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
 
-    // Placeholder BASE_URL
-    private const val BASE_URL = "http://10.0.2.2:8081/api/"
-//    private const val BASE_URL = "https://pinpic.sujalagrawal.in/api/"
-//    private const val BASE_URL = "http://10.17.16.125:8080/api/"
+    private val BASE_URL = BuildConfig.BASE_URL
 
     @Provides
     @Singleton

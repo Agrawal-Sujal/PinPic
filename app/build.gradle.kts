@@ -53,6 +53,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
+        val baseUrl = (localProperties.getProperty("BASE_URL") ?: localProperties.getProperty("base.url") ?: "http://10.0.2.2:8081/api/").trim()
+        buildConfigField("String", "BASE_URL", "\"$baseUrl\"")
         buildConfigField("String", "GEOAPIFY_API_KEY", "\"${localProperties.getProperty("GEOAPIFY_API_KEY") ?: localProperties.getProperty("geoapify.api.key") ?: ""}\"")
         manifestPlaceholders["MAPS_API_KEY"] = localProperties.getProperty("MAPS_API_KEY") ?: localProperties.getProperty("maps.api.key") ?: ""
     }
