@@ -1,6 +1,7 @@
 package com.sunflower.pinpic.domain.map
 
 import com.sunflower.pinpic.domain.model.Cluster
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.exp
@@ -99,8 +100,9 @@ class GeoClusterIndex private constructor(
      */
     fun addPoint(point: Cluster) {
         val loc = point.location ?: return
-        val id = nextIdCounter++
-        val count = if (point.photoCount > 0) point.photoCount else (point.photos?.size?.takeIf { it > 0 } ?: 1)
+        val count = if (point.photoCount > 0) point.photoCount else (point.photos?.size?.takeIf { it > 0 } ?: 0)
+        if (count <= 0) return
+        val id = nextGlobalNodeId.getAndIncrement()
         val leaf = ClusterNode(
             id = id,
             lat = loc.latitude,
@@ -123,6 +125,8 @@ class GeoClusterIndex private constructor(
     }
 
     companion object {
+        // Monotonic ID generator across rebuilds so reused IDs never leave stale markers on the map
+        private val nextGlobalNodeId = AtomicLong(1L)
 
         /**
          * @param radiusPixels cluster radius in screen pixels at any given zoom — tune this, not a
@@ -136,8 +140,7 @@ class GeoClusterIndex private constructor(
             radiusPixels: Double = 10.0,
             extent: Int = 512
         ): GeoClusterIndex {
-            var nextIdCounter = 0L
-            fun nextId() = nextIdCounter++
+            fun nextId() = nextGlobalNodeId.getAndIncrement()
 
             // Internal working node kept in normalized Mercator (x,y in [0,1)) for radius merging.
             data class Working(
@@ -153,7 +156,8 @@ class GeoClusterIndex private constructor(
 
             var current: List<Working> = points.mapNotNull { p ->
                 val loc = p.location ?: return@mapNotNull null
-                val count = if (p.photoCount > 0) p.photoCount else (p.photos?.size?.takeIf { it > 0 } ?: 1)
+                val count = if (p.photoCount > 0) p.photoCount else (p.photos?.size?.takeIf { it > 0 } ?: 0)
+                if (count <= 0) return@mapNotNull null
                 Working(
                     id = nextId(),
                     x = lngX(loc.longitude),
@@ -232,7 +236,7 @@ class GeoClusterIndex private constructor(
                 current = next
             }
 
-            return GeoClusterIndex(layers, nodesById, minZoom, maxZoom, nextIdCounter)
+            return GeoClusterIndex(layers, nodesById, minZoom, maxZoom, nextGlobalNodeId.get())
         }
 
         // --- Spherical Mercator projection, matches the standard slippy-map tile scheme ---

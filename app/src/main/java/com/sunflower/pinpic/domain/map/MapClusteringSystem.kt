@@ -3,6 +3,9 @@ package com.sunflower.pinpic.domain.map
 import android.util.Log
 import com.sunflower.pinpic.data.repository.LocalPhotoRepository
 import com.sunflower.pinpic.domain.model.Cluster
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -18,6 +21,9 @@ class MapClusteringSystem @Inject constructor(
     private var index: GeoClusterIndex? = null
     @Volatile
     private var currentRadiusPixels: Double = DEFAULT_CLUSTER_RADIUS.toDouble()
+
+    private val _indexVersion = MutableStateFlow(0L)
+    val indexVersion: StateFlow<Long> = _indexVersion.asStateFlow()
 
     companion object {
         const val DEFAULT_CLUSTER_RADIUS = 40
@@ -39,7 +45,8 @@ class MapClusteringSystem @Inject constructor(
             Log.d("MapClusteringSystem", "Build started with radiusPixels=$normalized")
             val clusters = localPhotoRepository.getUnMergedCluster()
             index = GeoClusterIndex.build(clusters, minZoom = 0, maxZoom = 21, radiusPixels = normalized)
-            Log.d("MapClusteringSystem", "Build ended")
+            _indexVersion.value += 1L
+            Log.d("MapClusteringSystem", "Build ended (version=${_indexVersion.value})")
         }
     }
 
@@ -47,6 +54,7 @@ class MapClusteringSystem @Inject constructor(
         build(radiusPixels)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun addClusters(clusters: List<Cluster>) {
         rebuild()
     }
@@ -61,5 +69,6 @@ class MapClusteringSystem @Inject constructor(
 
     fun clear() {
         index = null
+        _indexVersion.value += 1L
     }
 }

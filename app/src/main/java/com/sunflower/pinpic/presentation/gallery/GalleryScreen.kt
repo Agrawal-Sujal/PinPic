@@ -197,14 +197,17 @@ fun GalleryContent(
     onSearchLocations: (suspend (String) -> kotlin.Result<List<com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto>>)? = null,
     onSelectionModeChange: ((Boolean) -> Unit)? = null
 ) {
-    var selectedPhotoIndex by remember { mutableStateOf<Int?>(null) }
-    val selectedPhotos = remember { mutableStateListOf<Photo>() }
+    var selectedPhotoId by remember { mutableStateOf<Int?>(null) }
+    var selectedPhotoIds by remember { mutableStateOf(emptySet<Int>()) }
+    val selectedPhotos = remember(allPhotos, selectedPhotoIds) {
+        allPhotos.filter { it.localPhotoId in selectedPhotoIds }
+    }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showGalleryInfoDialog by remember { mutableStateOf(false) }
     var showVisibilityBottomSheet by remember { mutableStateOf(false) }
     var photoToEdit by remember { mutableStateOf<Photo?>(null) }
 
-    val inSelectionMode = selectedPhotos.isNotEmpty()
+    val inSelectionMode = selectedPhotoIds.isNotEmpty()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -240,7 +243,7 @@ fun GalleryContent(
 
     if (inSelectionMode) {
         BackHandler {
-            selectedPhotos.clear()
+            selectedPhotoIds = emptySet()
         }
     }
 
@@ -257,16 +260,15 @@ fun GalleryContent(
                     selectedCount = selectedPhotos.size,
                     totalCount = allPhotos.size,
                     onSelectAll = {
-                        selectedPhotos.clear()
-                        selectedPhotos.addAll(allPhotos)
+                        selectedPhotoIds = allPhotos.map { it.localPhotoId }.toSet()
                     },
-                    onClearSelection = { selectedPhotos.clear() },
+                    onClearSelection = { selectedPhotoIds = emptySet() },
                     onChangeVisibility = { showVisibilityBottomSheet = true },
                     onShare = { /* No-op as requested */ },
                     onInfo = { showGalleryInfoDialog = true },
                     onSaveToDevice = {
                         val toSave = selectedPhotos.toList()
-                        selectedPhotos.clear()
+                        selectedPhotoIds = emptySet()
                         Toast.makeText(
                             context,
                             if (toSave.size == 1) "Saving photo..." else "Saving ${toSave.size} photos...",
@@ -358,24 +360,25 @@ fun GalleryContent(
                         contentPadding = PaddingValues(bottom = 120.dp) // Leave space for bottom nav
                     ) {
                         items(allPhotos, key = { it.localPhotoId }) { photo ->
-                            val isSelected = selectedPhotos.contains(photo)
+                            val isSelected = photo.localPhotoId in selectedPhotoIds
                             GalleryPhotoItem(
                                 photo = photo,
                                 isSelected = isSelected,
                                 modifier = Modifier.animateItem(),
                                 onClick = {
                                     if (inSelectionMode) {
-                                        if (isSelected) selectedPhotos.remove(photo) else selectedPhotos.add(
-                                            photo
-                                        )
+                                        selectedPhotoIds = if (isSelected) {
+                                            selectedPhotoIds - photo.localPhotoId
+                                        } else {
+                                            selectedPhotoIds + photo.localPhotoId
+                                        }
                                     } else {
-                                        selectedPhotoIndex =
-                                            allPhotos.indexOf(photo).takeIf { it >= 0 }
+                                        selectedPhotoId = photo.localPhotoId
                                     }
                                 },
                                 onLongClick = {
                                     if (allowSelection && !inSelectionMode) {
-                                        selectedPhotos.add(photo)
+                                        selectedPhotoIds = selectedPhotoIds + photo.localPhotoId
                                     }
                                 }
                             )
@@ -412,7 +415,7 @@ fun GalleryContent(
                 confirmButton = {
                     TextButton(onClick = {
                         onDeletePhotos(selectedPhotos.toList())
-                        selectedPhotos.clear()
+                        selectedPhotoIds = emptySet()
                         showDeleteConfirmDialog = false
                     }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
@@ -451,20 +454,23 @@ fun GalleryContent(
                         "Visibility changed to $visibilityName",
                         Toast.LENGTH_SHORT
                     ).show()
-                    selectedPhotos.clear()
+                    selectedPhotoIds = emptySet()
                     showVisibilityBottomSheet = false
                 }
             )
         }
 
-        if (selectedPhotoIndex != null && allPhotos.isNotEmpty() && selectedPhotoIndex!! < allPhotos.size) {
+        val resolvedViewerIndex = selectedPhotoId?.let { id ->
+            allPhotos.indexOfFirst { it.localPhotoId == id }.takeIf { it >= 0 }
+        }
+        if (resolvedViewerIndex != null && allPhotos.isNotEmpty()) {
             FullScreenPhotoViewer(
                 photos = allPhotos,
-                initialPageIndex = selectedPhotoIndex!!,
-                onDismissRequest = { selectedPhotoIndex = null },
+                initialPageIndex = resolvedViewerIndex,
+                onDismissRequest = { selectedPhotoId = null },
                 onDeletePhoto = { photo ->
                     onDeletePhotos(listOf(photo))
-                    selectedPhotoIndex = null // Dismiss viewer after delete
+                    selectedPhotoId = null // Dismiss viewer after delete
                 },
                 onEditPhoto = if (onEditPhoto != null) { { photo -> photoToEdit = photo } } else null
             )

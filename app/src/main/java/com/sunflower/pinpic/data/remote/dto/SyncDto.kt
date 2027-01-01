@@ -15,6 +15,7 @@ data class ClusterSyncDto(
     val globalClusterId: Long? = null,
     val location: LocationSyncDto? = null,
     val thumbnailPhotoGlobalId: Long? = null,
+    val thumbnailPhotoLocalId: String? = null,
     val photoCount: Int? = null,
     val visibility: String? = null,
     val publicPhotoCount: Int? = null,
@@ -74,7 +75,11 @@ data class PhotoDeltaDto(
     val visibility: String? = null,
     val size: Long? = null,
     val previewSize: Long? = null,
-    val thumbnailSize: Long? = null
+    val thumbnailSize: Long? = null,
+    val clusterCleared: Boolean? = null,
+    val locationCleared: Boolean? = null,
+    val originalLocationCleared: Boolean? = null,
+    val originalTakenAtCleared: Boolean? = null
 )
 
 @Serializable
@@ -88,13 +93,22 @@ data class ClusterDeltaDto(
     val photoCount: Int? = null,
     val visibility: String? = null,
     val publicPhotoCount: Int? = null,
-    val privatePhotoCount: Int? = null
+    val privatePhotoCount: Int? = null,
+    val thumbnailCleared: Boolean? = null
 )
 
 @Serializable
 data class SyncIdMappingDto(
     val localId: String? = null,
-    val globalId: Long? = null
+    val globalId: Long? = null,
+    val revision: Long? = null
+)
+
+@Serializable
+data class SyncRejectionDto(
+    val localId: String? = null,
+    val globalId: Long? = null,
+    val reason: String? = null
 )
 
 @Serializable
@@ -109,7 +123,9 @@ data class SyncPushResponse(
     val status: String,
     val message: String? = null,
     val clusterIdMappings: List<SyncIdMappingDto> = emptyList(),
-    val photoIdMappings: List<SyncIdMappingDto> = emptyList()
+    val photoIdMappings: List<SyncIdMappingDto> = emptyList(),
+    val rejectedClusters: List<SyncRejectionDto>? = null,
+    val rejectedPhotos: List<SyncRejectionDto>? = null
 )
 
 @Serializable

@@ -117,8 +117,16 @@ fun OtherUserMapScreen(
     var isClusterClick by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.visibleNodes) {
-        val newIds = uiState.visibleNodes.map { it.id }.toSet()
-        renderedNodes = renderedNodes.filter { it.id in newIds }
+        val newById = uiState.visibleNodes.associateBy { it.id }
+        renderedNodes = renderedNodes.mapNotNull { existing ->
+            val updated = newById[existing.id] ?: return@mapNotNull null
+            if (existing.lat == updated.lat &&
+                existing.lon == updated.lon &&
+                existing.count == updated.count &&
+                existing.thumbnailUrl == updated.thumbnailUrl &&
+                existing.pointId == updated.pointId
+            ) existing else updated
+        }
 
         val alreadyRenderedIds = renderedNodes.map { it.id }.toSet()
         val toAdd = uiState.visibleNodes.filter { it.id !in alreadyRenderedIds }
@@ -225,7 +233,7 @@ fun OtherUserMapScreen(
             }
         ) {
             renderedNodes.forEach { node ->
-                key(node.id) {
+                key(node.id, node.lat, node.lon) {
                     if (node.isCluster) {
                         Marker(
                             state = rememberMarkerState(position = LatLng(node.lat, node.lon)),
@@ -234,13 +242,10 @@ fun OtherUserMapScreen(
                             flat = true,
                             onClick = {
                                 coroutineScope.launch {
-                                    val (photos, cluster) = viewModel.getPhotosAndClusterForNode(
-                                        node.id
-                                    )
+                                    val photos = viewModel.getPhotosForNode(node.id)
                                     if (photos.isNotEmpty()) {
                                         selectedClusterPhotos = photos
-                                        selectedCluster =
-                                            cluster ?: Cluster(localClusterId = node.id.toInt())
+                                        selectedCluster = null
                                         isClusterClick = true
                                     }
                                 }
@@ -258,8 +263,7 @@ fun OtherUserMapScreen(
                                     )
                                     if (photos.isNotEmpty()) {
                                         selectedClusterPhotos = photos
-                                        selectedCluster =
-                                            cluster ?: Cluster(localClusterId = node.id.toInt())
+                                        selectedCluster = cluster
                                         isClusterClick = false
                                     }
                                 }

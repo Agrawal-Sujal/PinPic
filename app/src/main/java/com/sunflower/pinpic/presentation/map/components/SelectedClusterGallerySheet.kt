@@ -1,42 +1,28 @@
 package com.sunflower.pinpic.presentation.map.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.sunflower.pinpic.domain.model.Cluster
 import com.sunflower.pinpic.domain.model.Photo
-import com.sunflower.pinpic.presentation.common.shimmerEffect
+import com.sunflower.pinpic.presentation.common.resolvePhotoModel
 import com.sunflower.pinpic.presentation.gallery.GalleryContent
 import com.sunflower.pinpic.presentation.gallery.GalleryUiState
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import android.os.Environment
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.ui.graphics.Color
-import com.sunflower.pinpic.domain.model.Cluster
 
 @Composable
 fun SelectedClusterGallerySheet(
@@ -49,9 +35,9 @@ fun SelectedClusterGallerySheet(
     modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
-    val groupedByDate = remember(photos) { photos.groupBy { it.takenAt ?: "Unknown Date" } }
+    val groupedByDate = remember(photos) { photos.groupBy { it.takenAt } }
     val groupedByLocation = remember(photos) { photos.groupBy { it.location?.locationName ?: "Unknown Location" } }
-    
+
     var uiState by remember(photos) {
         mutableStateOf(
             GalleryUiState(
@@ -61,12 +47,13 @@ fun SelectedClusterGallerySheet(
         )
     }
 
+    val canEditCluster = showThumbnailAndLocation && cluster != null && onEditCluster != null && photos.isNotEmpty()
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Gallery Content
         Box(modifier = Modifier.weight(1f)) {
             GalleryContent(
                 uiState = uiState,
@@ -93,18 +80,16 @@ fun SelectedClusterGallerySheet(
                 showHeader = false,
                 onEdit = null
             )
-            
-            if (cluster != null && onEditCluster != null) {
+
+            if (canEditCluster) {
                 var expanded by remember { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(4.dp)
                 ) {
-                    IconButton(
-                        onClick = { expanded = true },
-                    ) {
-                        Icon(androidx.compose.material.icons.Icons.Default.MoreVert, contentDescription = "Menu")
+                    IconButton(onClick = { expanded = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Menu")
                     }
                     DropdownMenu(
                         expanded = expanded,
@@ -112,9 +97,9 @@ fun SelectedClusterGallerySheet(
                     ) {
                         DropdownMenuItem(
                             text = { Text("Edit Thumbnail") },
-                            onClick = { 
+                            onClick = {
                                 showEditDialog = true
-                                expanded = false 
+                                expanded = false
                             }
                         )
                     }
@@ -122,8 +107,8 @@ fun SelectedClusterGallerySheet(
             }
         }
     }
-    
-    if (showEditDialog && cluster != null && onEditCluster != null) {
+
+    if (showEditDialog && canEditCluster && cluster != null && onEditCluster != null) {
         EditClusterMetadataDialog(
             cluster = cluster,
             photos = photos,
@@ -143,66 +128,30 @@ fun EditClusterMetadataDialog(
     onDismiss: () -> Unit,
     onSave: (Cluster) -> Unit
 ) {
-    var selectedThumbnailUri by remember { mutableStateOf(cluster.thumbnail?.photoUrl) }
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val absolutePath = withContext(Dispatchers.IO) {
-                    try {
-                        val picturesDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                            ?: context.filesDir
-                        val fileName = "PinPic-CustomThumb-${System.currentTimeMillis()}.jpg"
-                        val destFile = java.io.File(picturesDir, fileName)
-                        context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                            java.io.FileOutputStream(destFile).use { outputStream ->
-                                inputStream.copyTo(outputStream)
-                            }
-                        } ?: return@withContext null
-                        destFile.absolutePath
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        null
-                    }
-                }
-                if (absolutePath != null) {
-                    selectedThumbnailUri = absolutePath
-                }
-            }
-        }
+    // Restrict thumbnails strictly to existing photos in this cluster for data integrity
+    var selectedThumbnailId by remember(cluster.localClusterId, photos) {
+        mutableStateOf(
+            cluster.thumbnail?.localPhotoId?.takeIf { id -> photos.any { it.localPhotoId == id } }
+                ?: photos.firstOrNull()?.localPhotoId
+        )
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Cluster Details") },
+        title = { Text("Edit Cluster Thumbnail") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Select Thumbnail:", style = MaterialTheme.typography.labelMedium)
-                    TextButton(onClick = {
-                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) {
-                        Text("Import from files")
-                    }
-                }
+                Text("Select a photo from this cluster:", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(photos) { photo ->
-                        val uri = photo.photoUrl
-                        val isSelected = uri == selectedThumbnailUri || (selectedThumbnailUri == null && uri == (photos.firstOrNull()?.photoUrl))
+                    items(photos, key = { it.localPhotoId }) { photo ->
+                        val isSelected = photo.localPhotoId == selectedThumbnailId
+                        val model = photo.effectiveThumbnail.takeIf { it.isNotBlank() }?.let { resolvePhotoModel(it) }
                         AsyncImage(
-                            model = uri,
+                            model = model,
                             contentDescription = "Thumbnail option",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -211,60 +160,30 @@ fun EditClusterMetadataDialog(
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .border(
                                     width = if (isSelected) 3.dp else 0.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     shape = RoundedCornerShape(8.dp)
                                 )
                                 .clickable {
-                                    selectedThumbnailUri = uri
+                                    selectedThumbnailId = photo.localPhotoId
                                 }
                         )
                     }
-                    if (selectedThumbnailUri != null && photos.none { it.photoUrl == selectedThumbnailUri }) {
-                        item {
-                            AsyncImage(
-                                model = selectedThumbnailUri,
-                                contentDescription = "Custom Thumbnail",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(
-                                        width = 3.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable {
-                                        // already selected
-                                    }
-                            )
-                        }
-                    }
                 }
-
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val chosenUri = selectedThumbnailUri ?: photos.firstOrNull()?.photoUrl
-                val matchedPhoto = chosenUri?.let { uri -> photos.firstOrNull { it.photoUrl == uri } }
-                val updatedThumbnail = matchedPhoto
-                    ?: chosenUri?.let { uri ->
-                        cluster.thumbnail?.copy(photoUrl = uri)
-                            ?: Photo(
-                                localPhotoId = 0,
-                                userId = photos.firstOrNull()?.userId ?: "",
-                                photoUrl = uri,
-                                photoName = "Custom Thumbnail",
-                                takenAt = "",
-                                editedAt = ""
-                            )
+            TextButton(
+                enabled = selectedThumbnailId != null && photos.any { it.localPhotoId == selectedThumbnailId },
+                onClick = {
+                    val matchedPhoto = photos.firstOrNull { it.localPhotoId == selectedThumbnailId }
+                        ?: photos.firstOrNull()
+                    if (matchedPhoto != null) {
+                        onSave(cluster.copy(thumbnail = matchedPhoto))
+                    } else {
+                        onDismiss()
                     }
-                val updatedCluster = cluster.copy(
-                    thumbnail = updatedThumbnail
-                )
-                onSave(updatedCluster)
-            }) {
+                }
+            ) {
                 Text("Save")
             }
         },

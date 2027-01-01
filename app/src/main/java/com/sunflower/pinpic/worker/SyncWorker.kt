@@ -32,6 +32,8 @@ import com.sunflower.pinpic.data.remote.dto.PhotoDeltaDto
 import com.sunflower.pinpic.data.remote.dto.PhotoSyncDto
 import com.sunflower.pinpic.data.remote.dto.SyncIdMappingDto
 import com.sunflower.pinpic.data.remote.dto.SyncPushRequest
+import com.sunflower.pinpic.domain.map.MapClusteringSystem
+import com.sunflower.pinpic.domain.repository.DeviceRepository
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @HiltWorker
 class SyncWorker @AssistedInject constructor(
@@ -51,12 +54,15 @@ class SyncWorker @AssistedInject constructor(
     private val photoApi: PhotoApi,
     private val imageUploader: ImageUploader,
     private val imageDownloader: ImageDownloader,
-    private val dataStoreManager: DataStoreManager
+    private val dataStoreManager: DataStoreManager,
+    private val deviceRepository: DeviceRepository,
+    private val mapClusteringSystem: MapClusteringSystem
 ) : CoroutineWorker(appContext, workerParams) {
 
     private data class PushOutcome(
         val shouldRetry: Boolean,
         val hadSkippedPhotos: Boolean = false,
+        val hadThumbnailFollowUpFailure: Boolean = false,
         val isFatalClientError: Boolean = false
     )
 
@@ -102,7 +108,7 @@ class SyncWorker @AssistedInject constructor(
     }
 
     override suspend fun doWork(): Result {
-        Log.i(TAG, "Starting background sync cycle (state-based, mirroring web)...")
+        Log.i(TAG, "Starting background sync cycle...")
         return try {
             val token = dataStoreManager.jwtTokenFlow.first()
             if (token.isNullOrBlank()) {
@@ -110,7 +116,17 @@ class SyncWorker @AssistedInject constructor(
                 return Result.success()
             }
             val authHeader = "Bearer $token"
-            val deviceId = dataStoreManager.deviceIdFlow.first() ?: ""
+            val userId = dataStoreManager.userIdFlow.first()
+            val storedDeviceId = dataStoreManager.deviceIdFlow.first()
+            val deviceId = if (!storedDeviceId.isNullOrBlank()) {
+                storedDeviceId.trim()
+            } else {
+                deviceRepository.getOrRegisterDeviceId(jwtToken = token, userId = userId)?.trim() ?: ""
+            }
+            if (deviceId.isBlank()) {
+                Log.w(TAG, "Sync deferred: deviceId unavailable (echo suppression requires a deviceId).")
+                return if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
+            }
 
             // Phase 1: Push pending local changes in 4 ordered stages
             val pushOutcome = pushLocalChanges(authHeader, deviceId)
@@ -119,7 +135,7 @@ class SyncWorker @AssistedInject constructor(
                 return Result.failure()
             }
             if (pushOutcome.shouldRetry) {
-                return Result.retry()
+                return if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
             }
 
             // Phase 2: Pull cloud deltas with echo suppression
@@ -127,15 +143,24 @@ class SyncWorker @AssistedInject constructor(
             val pullSucceeded = pullDeltasFromCloud(authHeader, deviceId)
             if (!pullSucceeded) {
                 Log.w(TAG, "Pull sync phase encountered errors; scheduling retry.")
-                return Result.retry()
+                return if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
             }
 
-            if (pushOutcome.hadSkippedPhotos) {
+            // Keep map clustering index fresh after sync completes
+            try {
+                mapClusteringSystem.rebuild()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to rebuild map clustering index after sync: ${e.message}")
+            }
+
+            if (pushOutcome.hadSkippedPhotos || pushOutcome.hadThumbnailFollowUpFailure) {
                 if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
-                    Log.e(TAG, "Some photo uploads kept failing after $runAttemptCount attempts; stopping retries.")
+                    Log.e(TAG, "Some uploads kept failing after $runAttemptCount attempts; stopping retries.")
                     return Result.failure()
                 }
-                Log.w(TAG, "Some photo uploads were skipped due to errors; scheduling retry.")
+                Log.w(TAG, "Some uploads or follow-ups failed; scheduling retry.")
                 return Result.retry()
             }
 
@@ -145,8 +170,35 @@ class SyncWorker @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error executing sync operation: ${e.message}", e)
-            Result.retry()
+            if (runAttemptCount >= MAX_RETRY_ATTEMPTS) Result.failure() else Result.retry()
         }
+    }
+
+    private fun toLocalFileOrNull(uriStr: String?): File? {
+        if (uriStr.isNullOrBlank()) return null
+        return try {
+            if (uriStr.startsWith("file://")) {
+                val path = Uri.parse(uriStr).path ?: return null
+                File(path)
+            } else if (uriStr.startsWith("content://") || uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
+                null
+            } else {
+                File(uriStr)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun toUploadUri(uriStr: String): Uri {
+        val localFile = toLocalFileOrNull(uriStr)
+        return if (localFile != null) Uri.fromFile(localFile) else Uri.parse(uriStr)
+    }
+
+    private fun currentUtcIsoTimestamp(): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        formatter.timeZone = TimeZone.getTimeZone("UTC")
+        return formatter.format(Date())
     }
 
     /**
@@ -155,13 +207,15 @@ class SyncWorker @AssistedInject constructor(
      *   2. Photos add/update
      *   3. Photos delete
      *   4. Clusters delete
-     * Each batch sends at most 50 unique rows and snapshots localVersion so concurrent
-     * local edits stay PENDING instead of being marked SYNCED or deleted.
      */
     private suspend fun pushLocalChanges(authHeader: String, deviceId: String): PushOutcome {
+        val skippedClusterIds = mutableSetOf<Int>()
+
         // Stage 1: Clusters add/update
         while (true) {
-            val batch = photoDao.getPendingClusterUpserts().take(BATCH_SIZE)
+            val batch = photoDao.getPendingClusterUpserts()
+                .filter { it.localClusterId !in skippedClusterIds }
+                .take(BATCH_SIZE)
             if (batch.isEmpty()) break
 
             val snapshot = mutableMapOf<Int, Long>()
@@ -170,8 +224,14 @@ class SyncWorker @AssistedInject constructor(
             for (cluster in batch) {
                 snapshot[cluster.localClusterId] = cluster.localVersion
 
-                val thumbnailGlobalPhotoId = cluster.thumbnailId?.let { thumbId ->
-                    photoDao.getPhotoById(thumbId)?.globalPhotoId
+                val thumbPhoto = cluster.thumbnailId?.let { thumbId ->
+                    photoDao.getPhotoById(thumbId)?.takeIf { !it.isDeleted }
+                }
+                val thumbnailGlobalPhotoId = thumbPhoto?.globalPhotoId
+                val thumbnailLocalPhotoId = if (thumbnailGlobalPhotoId == null && thumbPhoto != null) {
+                    thumbPhoto.localPhotoId.toString()
+                } else {
+                    null
                 }
 
                 clustersToSend.add(
@@ -186,11 +246,13 @@ class SyncWorker @AssistedInject constructor(
                             )
                         },
                         thumbnailPhotoGlobalId = thumbnailGlobalPhotoId,
+                        thumbnailPhotoLocalId = thumbnailLocalPhotoId,
                         photoCount = cluster.photoCount,
                         visibility = cluster.visibility.name,
                         publicPhotoCount = cluster.publicPhotoCount,
                         privatePhotoCount = cluster.privatePhotoCount,
-                        isDeleted = false
+                        isDeleted = false,
+                        revision = if (cluster.globalClusterId != null) cluster.revision else null
                     )
                 )
             }
@@ -206,9 +268,16 @@ class SyncWorker @AssistedInject constructor(
                 return PushOutcome(shouldRetry = true, isFatalClientError = isNonRetryableClientError(code))
             }
 
+            val body = pushResponse.body()!!
+            val rejectedClusterLocalIds = body.rejectedClusters.orEmpty().mapNotNull { r ->
+                Log.w(TAG, "Server rejected cluster mutation: localId=${r.localId}, globalId=${r.globalId}, reason=${r.reason}")
+                r.localId?.toIntOrNull()
+            }.toSet()
+            skippedClusterIds.addAll(rejectedClusterLocalIds)
+
             reconcileClusters(
-                snapshot = snapshot,
-                idMappings = pushResponse.body()!!.clusterIdMappings
+                snapshot = snapshot.filterKeys { it !in rejectedClusterLocalIds },
+                idMappings = body.clusterIdMappings
             )
         }
 
@@ -232,14 +301,15 @@ class SyncWorker @AssistedInject constructor(
                 var thumbnailPhotoUrl = photo.thumbnailPhotoUrl
                 val previewUri = photo.previewPhotoUri
                 val thumbnailUri = photo.lowerResolutionPhotoUri
-                val previewSize: Long? = previewUri?.let { File(it).takeIf(File::exists)?.length() }
-                val thumbnailSize: Long? = thumbnailUri?.let { File(it).takeIf(File::exists)?.length() }
-                val originalSize: Long? = File(photo.photoUri).takeIf(File::exists)?.length()
+                val previewSize: Long? = toLocalFileOrNull(previewUri)?.takeIf(File::exists)?.length()
+                val thumbnailSize: Long? = toLocalFileOrNull(thumbnailUri)?.takeIf(File::exists)?.length()
+                val originalSize: Long? = toLocalFileOrNull(photo.photoUri)?.takeIf(File::exists)?.length()
 
                 val needsOriginal = photoUrl.isNullOrBlank()
                 val needsPreview = previewPhotoUrl.isNullOrBlank() && !previewUri.isNullOrBlank()
                 val needsThumbnail = thumbnailPhotoUrl.isNullOrBlank() && !thumbnailUri.isNullOrBlank()
 
+                var variantUploadFailed = false
                 if (needsOriginal || needsPreview || needsThumbnail) {
                     try {
                         Log.d(TAG, "Initiating S3 upload for photo localId=$localId, name=${photo.photoName}")
@@ -257,7 +327,7 @@ class SyncWorker @AssistedInject constructor(
                         if (needsOriginal) {
                             val uploaded = imageUploader.uploadPhotoToPresignedUrl(
                                 uploadInfo.presignedUrl,
-                                Uri.parse(photo.photoUri)
+                                toUploadUri(photo.photoUri)
                             )
                             if (!uploaded) {
                                 Log.e(TAG, "Failed to upload image bytes to S3 for photo $localId")
@@ -265,7 +335,6 @@ class SyncWorker @AssistedInject constructor(
                                 continue
                             }
                             photoUrl = uploadInfo.photoUrl
-                            // Persist original URL immediately without bumping localVersion or changing syncStatus
                             photoDao.updateRemoteVariantUrls(
                                 localId,
                                 photoUrl,
@@ -278,28 +347,30 @@ class SyncWorker @AssistedInject constructor(
                         if (needsPreview && !uploadInfo.previewPresignedUrl.isNullOrBlank() && !previewUri.isNullOrBlank()) {
                             val previewUploaded = imageUploader.uploadPhotoToPresignedUrl(
                                 uploadInfo.previewPresignedUrl,
-                                Uri.fromFile(File(previewUri)),
+                                toUploadUri(previewUri),
                                 overrideMimeType = "image/webp"
                             )
                             if (previewUploaded) {
                                 previewPhotoUrl = uploadInfo.previewUrl
                                 variantUrlsUpdated = true
                             } else {
-                                Log.w(TAG, "Failed to upload preview variant for photo $localId; will retry on next sync")
+                                Log.w(TAG, "Failed to upload preview variant for photo $localId; will retry")
+                                variantUploadFailed = true
                             }
                         }
 
                         if (needsThumbnail && !uploadInfo.thumbnailPresignedUrl.isNullOrBlank() && !thumbnailUri.isNullOrBlank()) {
                             val thumbUploaded = imageUploader.uploadPhotoToPresignedUrl(
                                 uploadInfo.thumbnailPresignedUrl,
-                                Uri.fromFile(File(thumbnailUri)),
+                                toUploadUri(thumbnailUri),
                                 overrideMimeType = "image/webp"
                             )
                             if (thumbUploaded) {
                                 thumbnailPhotoUrl = uploadInfo.thumbnailUrl
                                 variantUrlsUpdated = true
                             } else {
-                                Log.w(TAG, "Failed to upload thumbnail variant for photo $localId; will retry on next sync")
+                                Log.w(TAG, "Failed to upload thumbnail variant for photo $localId; will retry")
+                                variantUploadFailed = true
                             }
                         }
 
@@ -311,7 +382,6 @@ class SyncWorker @AssistedInject constructor(
                                 thumbnailPhotoUrl
                             )
                         }
-                        Log.d(TAG, "S3 upload step completed for photo $localId, photoUrl=$photoUrl")
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -321,42 +391,54 @@ class SyncWorker @AssistedInject constructor(
                     }
                 }
 
-                val clusterGlobalId = photo.clusterId?.let { clusterLocalId ->
-                    photoDao.getClusterById(clusterLocalId)?.globalClusterId
-                } ?: photo.globalClusterId
+                // If a variant upload failed, keep the photo PENDING and retry later instead of marking SYNCED
+                if (variantUploadFailed) {
+                    skippedPhotoIds.add(localId)
+                    continue
+                }
 
-                snapshot[localId] = photo.localVersion
+                // Re-read after upload in case user deleted the photo mid-upload
+                val latestPhoto = photoDao.getPhotoById(localId) ?: continue
+                if (latestPhoto.isDeleted) continue
+
+                val clusterGlobalId: Long? = when {
+                    latestPhoto.clearCluster || latestPhoto.clusterId == null -> null
+                    else -> photoDao.getClusterById(latestPhoto.clusterId)?.globalClusterId
+                }
+
+                snapshot[localId] = latestPhoto.localVersion
                 photosToSend.add(
                     PhotoSyncDto(
                         localId = localId.toString(),
-                        globalPhotoId = photo.globalPhotoId,
+                        globalPhotoId = latestPhoto.globalPhotoId,
                         globalClusterId = clusterGlobalId,
-                        name = photo.photoName,
+                        name = latestPhoto.photoName,
                         photoUrl = photoUrl,
                         previewUrl = previewPhotoUrl,
                         thumbnailUrl = thumbnailPhotoUrl,
-                        takenAt = photo.takenAt,
-                        editedAt = photo.editedAt,
-                        location = photo.location?.let {
+                        takenAt = latestPhoto.takenAt,
+                        editedAt = latestPhoto.editedAt,
+                        location = latestPhoto.location?.let {
                             LocationSyncDto(
                                 latitude = it.latitude,
                                 longitude = it.longitude,
                                 locationName = it.locationName
                             )
                         },
-                        isLocationEdited = photo.isLocationEdited,
-                        isDateEdited = photo.isDateEdited,
-                        originalLatitude = photo.originalLatitude,
-                        originalLongitude = photo.originalLongitude,
-                        originalLocationName = photo.originalLocationName,
-                        originalTakenAt = photo.originalTakenAt,
-                        clearLocation = photo.clearLocation,
-                        clearCluster = photo.clearCluster,
-                        visibility = photo.visibility.name,
+                        isLocationEdited = latestPhoto.isLocationEdited,
+                        isDateEdited = latestPhoto.isDateEdited,
+                        originalLatitude = latestPhoto.originalLatitude,
+                        originalLongitude = latestPhoto.originalLongitude,
+                        originalLocationName = latestPhoto.originalLocationName,
+                        originalTakenAt = latestPhoto.originalTakenAt,
+                        clearLocation = latestPhoto.clearLocation,
+                        clearCluster = latestPhoto.clearCluster,
+                        visibility = latestPhoto.visibility.name,
                         size = originalSize,
                         previewSize = previewSize,
                         thumbnailSize = thumbnailSize,
-                        isDeleted = false
+                        isDeleted = false,
+                        revision = if (latestPhoto.globalPhotoId != null) latestPhoto.revision else null
                     )
                 )
             }
@@ -378,9 +460,16 @@ class SyncWorker @AssistedInject constructor(
                 )
             }
 
+            val body = pushResponse.body()!!
+            val rejectedPhotoLocalIds = body.rejectedPhotos.orEmpty().mapNotNull { r ->
+                Log.w(TAG, "Server rejected photo mutation: localId=${r.localId}, globalId=${r.globalId}, reason=${r.reason}")
+                r.localId?.toIntOrNull()
+            }.toSet()
+            skippedPhotoIds.addAll(rejectedPhotoLocalIds)
+
             val mappedLocalPhotoIds = reconcilePhotos(
-                snapshot = snapshot,
-                idMappings = pushResponse.body()!!.photoIdMappings
+                snapshot = snapshot.filterKeys { it !in rejectedPhotoLocalIds },
+                idMappings = body.photoIdMappings
             )
 
             for (mappedPhotoId in mappedLocalPhotoIds) {
@@ -393,7 +482,8 @@ class SyncWorker @AssistedInject constructor(
             }
         }
 
-        // Follow-up: sync thumbnailPhotoGlobalId for clusters whose thumbnail photo just received a globalPhotoId
+        // Follow-up: sync thumbnailPhotoGlobalId with full cluster metadata
+        var hadThumbnailFollowUpFailure = false
         if (clustersNeedingThumbnailSync.isNotEmpty()) {
             val thumbnailUpdates = clustersNeedingThumbnailSync.mapNotNull { localClusterId ->
                 val cluster = photoDao.getClusterById(localClusterId) ?: return@mapNotNull null
@@ -403,8 +493,20 @@ class SyncWorker @AssistedInject constructor(
                 ClusterSyncDto(
                     localId = cluster.localClusterId.toString(),
                     globalClusterId = cluster.globalClusterId,
+                    location = cluster.location?.let {
+                        LocationSyncDto(
+                            latitude = it.latitude,
+                            longitude = it.longitude,
+                            locationName = it.locationName
+                        )
+                    },
                     thumbnailPhotoGlobalId = thumbGlobalId,
-                    isDeleted = false
+                    photoCount = cluster.photoCount,
+                    visibility = cluster.visibility.name,
+                    publicPhotoCount = cluster.publicPhotoCount,
+                    privatePhotoCount = cluster.privatePhotoCount,
+                    isDeleted = false,
+                    revision = cluster.revision
                 )
             }
             if (thumbnailUpdates.isNotEmpty()) {
@@ -415,6 +517,21 @@ class SyncWorker @AssistedInject constructor(
                 )
                 if (!thumbResponse.isSuccessful) {
                     Log.w(TAG, "Cluster thumbnail follow-up push failed: HTTP ${thumbResponse.code()}")
+                    hadThumbnailFollowUpFailure = true
+                    // Mark clusters back to PENDING so thumbnail gets retried reliably
+                    appDatabase.withTransaction {
+                        for (localClusterId in clustersNeedingThumbnailSync) {
+                            val c = photoDao.getClusterById(localClusterId) ?: continue
+                            if (!c.isDeleted) {
+                                photoDao.updateCluster(
+                                    c.copy(
+                                        localVersion = c.localVersion + 1L,
+                                        syncStatus = SyncStatus.PENDING
+                                    )
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -431,14 +548,15 @@ class SyncWorker @AssistedInject constructor(
                 val localId = photo.localPhotoId
                 val globalPhotoId = photo.globalPhotoId
                 if (globalPhotoId == null) {
-                    purgeLocalPhotoFiles(photo)
-                    photoDao.purgePhotoById(localId)
+                    val purged = photoDao.purgePhotoIfVersionMatches(localId, photo.localVersion)
+                    if (purged > 0) purgeLocalPhotoFiles(photo)
                     continue
                 }
 
                 snapshot[localId] = photo.localVersion
                 photosToSend.add(
                     PhotoSyncDto(
+                        localId = localId.toString(),
                         globalPhotoId = globalPhotoId,
                         isDeleted = true
                     )
@@ -458,6 +576,7 @@ class SyncWorker @AssistedInject constructor(
                 return PushOutcome(
                     shouldRetry = true,
                     hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+                    hadThumbnailFollowUpFailure = hadThumbnailFollowUpFailure,
                     isFatalClientError = isNonRetryableClientError(code)
                 )
             }
@@ -475,7 +594,7 @@ class SyncWorker @AssistedInject constructor(
             filesToPurge.forEach { purgeLocalPhotoFiles(it) }
         }
 
-        // Stage 4: Clusters delete
+        // Stage 4: Clusters delete (only empty clusters should ever be pending delete)
         while (true) {
             val batch = photoDao.getPendingClusterDeletes().take(BATCH_SIZE)
             if (batch.isEmpty()) break
@@ -485,15 +604,25 @@ class SyncWorker @AssistedInject constructor(
 
             for (cluster in batch) {
                 val localId = cluster.localClusterId
+                // Guard: never delete a cluster that still has local active photos
+                if (photoDao.getPhotoCountForCluster(localId) > 0) {
+                    photoDao.recalculateOrPurgeClustersAfterPull(listOf(localId))
+                    val refreshed = photoDao.getClusterById(localId)
+                    if (refreshed != null) {
+                        photoDao.updateCluster(refreshed.copy(isDeleted = false, syncStatus = SyncStatus.PENDING))
+                    }
+                    continue
+                }
                 val globalClusterId = cluster.globalClusterId
                 if (globalClusterId == null) {
-                    photoDao.purgeClusterById(localId)
+                    photoDao.purgeClusterIfVersionMatches(localId, cluster.localVersion)
                     continue
                 }
 
                 snapshot[localId] = cluster.localVersion
                 clustersToSend.add(
                     ClusterSyncDto(
+                        localId = localId.toString(),
                         globalClusterId = globalClusterId,
                         isDeleted = true
                     )
@@ -513,19 +642,32 @@ class SyncWorker @AssistedInject constructor(
                 return PushOutcome(
                     shouldRetry = true,
                     hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+                    hadThumbnailFollowUpFailure = hadThumbnailFollowUpFailure,
                     isFatalClientError = isNonRetryableClientError(code)
                 )
             }
 
+            val rejectedIds = pushResponse.body()!!.rejectedClusters.orEmpty()
+                .mapNotNull { r ->
+                    Log.w(TAG, "Server rejected cluster delete: localId=${r.localId}, globalId=${r.globalId}, reason=${r.reason}")
+                    r.localId?.toIntOrNull()
+                }
+                .toSet()
+
             appDatabase.withTransaction {
                 for ((localId, snapshotVersion) in snapshot) {
+                    if (localId in rejectedIds) continue
                     photoDao.purgeClusterIfVersionMatches(localId, snapshotVersion)
                 }
             }
         }
 
         Log.i(TAG, "All pending push stages completed.")
-        return PushOutcome(shouldRetry = false, hadSkippedPhotos = skippedPhotoIds.isNotEmpty())
+        return PushOutcome(
+            shouldRetry = false,
+            hadSkippedPhotos = skippedPhotoIds.isNotEmpty(),
+            hadThumbnailFollowUpFailure = hadThumbnailFollowUpFailure
+        )
     }
 
     private suspend fun reconcileClusters(
@@ -534,16 +676,23 @@ class SyncWorker @AssistedInject constructor(
     ) {
         if (snapshot.isEmpty()) return
 
-        val globalIdByLocalId = idMappings.mapNotNull { mapping ->
+        val mappingByLocalId = idMappings.mapNotNull { mapping ->
             val localId = mapping.localId?.toIntOrNull()
             val globalId = mapping.globalId
-            if (localId != null && globalId != null) localId to globalId else null
+            if (localId != null && globalId != null) localId to mapping else null
         }.toMap()
 
         appDatabase.withTransaction {
             for ((localClusterId, snapshotVersion) in snapshot) {
                 val current = photoDao.getClusterById(localClusterId) ?: continue
-                val mappedGlobalId = globalIdByLocalId[localClusterId]
+                val mapping = mappingByLocalId[localClusterId]
+                val mappedGlobalId = mapping?.globalId
+
+                // Never mark a newly created row SYNCED without a globalClusterId
+                if (mappedGlobalId == null && current.globalClusterId == null) {
+                    Log.w(TAG, "Cluster localClusterId=$localClusterId received no globalId mapping; keeping PENDING")
+                    continue
+                }
 
                 if (current.localVersion == snapshotVersion) {
                     photoDao.markClusterSyncedIfVersionMatches(
@@ -552,13 +701,15 @@ class SyncWorker @AssistedInject constructor(
                         globalClusterId = mappedGlobalId
                     )
                 } else if (mappedGlobalId != null) {
-                    // User edited the cluster during push: save globalId while keeping PENDING
                     photoDao.updateClusterGlobalId(localClusterId, mappedGlobalId)
                 }
 
-                if (mappedGlobalId != null) {
-                    // Propagate globalClusterId to linked photos without bumping localVersion/syncStatus
-                    photoDao.propagateGlobalClusterIdToPhotos(localClusterId, mappedGlobalId)
+                val effectiveGlobalId = mappedGlobalId ?: current.globalClusterId
+                if (effectiveGlobalId != null) {
+                    mapping?.revision?.let { photoDao.updateClusterRevision(effectiveGlobalId, it) }
+                    if (mappedGlobalId != null) {
+                        photoDao.propagateGlobalClusterIdToPhotos(localClusterId, mappedGlobalId)
+                    }
                 }
             }
         }
@@ -570,17 +721,24 @@ class SyncWorker @AssistedInject constructor(
     ): Set<Int> {
         if (snapshot.isEmpty()) return emptySet()
 
-        val globalIdByLocalId = idMappings.mapNotNull { mapping ->
+        val mappingByLocalId = idMappings.mapNotNull { mapping ->
             val localId = mapping.localId?.toIntOrNull()
             val globalId = mapping.globalId
-            if (localId != null && globalId != null) localId to globalId else null
+            if (localId != null && globalId != null) localId to mapping else null
         }.toMap()
 
         val mappedLocalPhotoIds = mutableSetOf<Int>()
         appDatabase.withTransaction {
             for ((localPhotoId, snapshotVersion) in snapshot) {
                 val current = photoDao.getPhotoById(localPhotoId) ?: continue
-                val mappedGlobalId = globalIdByLocalId[localPhotoId]
+                val mapping = mappingByLocalId[localPhotoId]
+                val mappedGlobalId = mapping?.globalId
+
+                // Never mark a newly created row SYNCED without a globalPhotoId
+                if (mappedGlobalId == null && current.globalPhotoId == null) {
+                    Log.w(TAG, "Photo localPhotoId=$localPhotoId received no globalId mapping; keeping PENDING")
+                    continue
+                }
 
                 if (current.localVersion == snapshotVersion) {
                     photoDao.markPhotoSyncedIfVersionMatches(
@@ -589,8 +747,12 @@ class SyncWorker @AssistedInject constructor(
                         globalPhotoId = mappedGlobalId
                     )
                 } else if (mappedGlobalId != null) {
-                    // User edited the photo during push: save globalId while keeping PENDING
                     photoDao.updatePhotoGlobalId(localPhotoId, mappedGlobalId)
+                }
+
+                val effectiveGlobalId = mappedGlobalId ?: current.globalPhotoId
+                if (effectiveGlobalId != null) {
+                    mapping?.revision?.let { photoDao.updatePhotoRevision(effectiveGlobalId, it) }
                 }
 
                 if (mappedGlobalId != null) {
@@ -602,21 +764,18 @@ class SyncWorker @AssistedInject constructor(
     }
 
     private fun purgeLocalPhotoFiles(photo: PhotoEntity?) {
-        photo?.photoUri?.let { uriStr ->
+        toLocalFileOrNull(photo?.photoUri)?.let { f ->
             try {
-                val f = File(uriStr)
                 if (f.exists()) f.delete()
             } catch (_: Exception) {}
         }
-        photo?.previewPhotoUri?.let { prevStr ->
+        toLocalFileOrNull(photo?.previewPhotoUri)?.let { f ->
             try {
-                val f = File(prevStr)
                 if (f.exists()) f.delete()
             } catch (_: Exception) {}
         }
-        photo?.lowerResolutionPhotoUri?.let { thumbStr ->
+        toLocalFileOrNull(photo?.lowerResolutionPhotoUri)?.let { f ->
             try {
-                val f = File(thumbStr)
                 if (f.exists()) f.delete()
             } catch (_: Exception) {}
         }
@@ -665,9 +824,10 @@ class SyncWorker @AssistedInject constructor(
             ?: applicationContext.filesDir).apply { mkdirs() }
         val previewsDir = File(applicationContext.filesDir, "previews").apply { mkdirs() }
         val thumbnailsDir = File(applicationContext.filesDir, "thumbnails").apply { mkdirs() }
-        val defaultDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val userId = dataStoreManager.userIdFlow.first() ?: "unknown"
         var hasResetOnce = false
+        // Lifted across pagination pages so cluster thumbnails arriving on a later page still resolve
+        val pendingClusterThumbnails = mutableMapOf<Long, Long>()
 
         while (true) {
             val currentCursor = dataStoreManager.lastSyncedRevisionFlow.first()
@@ -699,6 +859,10 @@ class SyncWorker @AssistedInject constructor(
                 picturesDir.listFiles()
                     ?.filter { it.name.startsWith("PinPic-Pull-") }
                     ?.forEach { it.delete() }
+                previewsDir.listFiles()?.forEach { it.delete() }
+                thumbnailsDir.listFiles()?.forEach { it.delete() }
+                pendingClusterThumbnails.clear()
+                mapClusteringSystem.clear()
                 dataStoreManager.saveLastSyncedRevision(0L)
                 if (hasResetOnce) {
                     Log.e(TAG, "Server requested reset twice in one sync cycle. Aborting pull.")
@@ -712,6 +876,12 @@ class SyncWorker @AssistedInject constructor(
             val photos = body.photos
 
             if (clusters.isEmpty() && photos.isEmpty()) {
+                if (body.nextCursor > currentCursor) {
+                    dataStoreManager.saveLastSyncedRevision(body.nextCursor)
+                }
+                if (body.hasMore && body.nextCursor > currentCursor) {
+                    continue
+                }
                 Log.i(TAG, "No new deltas from cloud.")
                 return true
             }
@@ -747,9 +917,10 @@ class SyncWorker @AssistedInject constructor(
             }
 
             val filesToPurge = mutableListOf<PhotoEntity>()
+            var batchHadApplyError = false
 
             appDatabase.withTransaction {
-                val pendingClusterThumbnails = mutableMapOf<Long, Long>()
+                val affectedLocalClusterIds = mutableSetOf<Int>()
 
                 // 1. Process Clusters
                 for (c in clusters) {
@@ -758,11 +929,12 @@ class SyncWorker @AssistedInject constructor(
                         val existing = photoDao.getClusterByGlobalClusterId(globalClusterId)
 
                         if (c.isDeleted) {
+                            pendingClusterThumbnails.remove(globalClusterId)
                             if (existing != null) {
                                 if (existing.syncStatus == SyncStatus.PENDING) {
                                     photoDao.updateClusterRevision(globalClusterId, c.revision)
                                 } else {
-                                    photoDao.unlinkPhotosFromCluster(existing.localClusterId)
+                                    photoDao.unlinkAllPhotosFromCluster(existing.localClusterId)
                                     photoDao.purgeClusterById(existing.localClusterId)
                                 }
                             }
@@ -783,6 +955,7 @@ class SyncWorker @AssistedInject constructor(
                                     isEdited = false
                                 )
                             }
+                            val explicitThumbCleared = c.thumbnailCleared == true || c.thumbnailPhotoId == null
                             val resolvedThumbLocalId = c.thumbnailPhotoId?.let { thumbGlobalId ->
                                 photoDao.getPhotoByGlobalPhotoId(thumbGlobalId)?.localPhotoId
                             }
@@ -791,11 +964,17 @@ class SyncWorker @AssistedInject constructor(
                             val localClusterId = if (existing != null) {
                                 if (existing.syncStatus == SyncStatus.PENDING) {
                                     photoDao.updateClusterRevision(globalClusterId, c.revision)
+                                    existing.localClusterId
                                 } else {
+                                    val nextThumbId = when {
+                                        explicitThumbCleared -> null
+                                        resolvedThumbLocalId != null -> resolvedThumbLocalId
+                                        else -> existing.thumbnailId
+                                    }
                                     photoDao.updateCluster(
                                         existing.copy(
                                             location = clusterLocation,
-                                            thumbnailId = resolvedThumbLocalId ?: existing.thumbnailId,
+                                            thumbnailId = nextThumbId,
                                             photoCount = c.photoCount ?: 0,
                                             visibility = visibility,
                                             publicPhotoCount = c.publicPhotoCount ?: 0,
@@ -806,8 +985,8 @@ class SyncWorker @AssistedInject constructor(
                                         )
                                     )
                                     shouldResolveThumb = true
+                                    existing.localClusterId
                                 }
-                                existing.localClusterId
                             } else {
                                 shouldResolveThumb = true
                                 photoDao.insertCluster(
@@ -829,13 +1008,22 @@ class SyncWorker @AssistedInject constructor(
 
                             if (shouldResolveThumb && c.thumbnailPhotoId != null && resolvedThumbLocalId == null) {
                                 pendingClusterThumbnails[globalClusterId] = c.thumbnailPhotoId
+                            } else if (shouldResolveThumb && explicitThumbCleared) {
+                                pendingClusterThumbnails.remove(globalClusterId)
                             }
 
-                            // Link any local photos that match this globalClusterId
-                            photoDao.linkPhotosToLocalCluster(globalClusterId, localClusterId)
+                            // Only re-link non-deleted photos if this local cluster itself is not soft-deleted
+                            val refreshedCluster = photoDao.getClusterById(localClusterId)
+                            if (refreshedCluster != null && !refreshedCluster.isDeleted) {
+                                photoDao.linkPhotosToLocalCluster(globalClusterId, localClusterId)
+                                affectedLocalClusterIds.add(localClusterId)
+                            }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying cluster delta ${c.clusterId}: ${e.message}", e)
+                        batchHadApplyError = true
                     }
                 }
 
@@ -850,6 +1038,7 @@ class SyncWorker @AssistedInject constructor(
                                 if (existing.syncStatus == SyncStatus.PENDING) {
                                     photoDao.updatePhotoRevision(globalPhotoId, p.revision)
                                 } else {
+                                    existing.clusterId?.let { affectedLocalClusterIds.add(it) }
                                     filesToPurge.add(existing)
                                     photoDao.purgePhotoById(existing.localPhotoId)
                                 }
@@ -859,32 +1048,40 @@ class SyncWorker @AssistedInject constructor(
                                 photoDao.updatePhotoRevision(globalPhotoId, p.revision)
                             }
                         } else {
-                            val clusterLocalId = p.clusterId?.let { cId ->
-                                photoDao.getClusterByGlobalClusterId(cId)?.localClusterId
+                            val clusterCleared = p.clusterCleared == true
+                            val locationCleared = p.locationCleared == true
+                            val origLocCleared = p.originalLocationCleared == true
+                            val origTakenCleared = p.originalTakenAtCleared == true
+
+                            val clusterLocalId = if (clusterCleared || p.clusterId == null) {
+                                null
+                            } else {
+                                photoDao.getClusterByGlobalClusterId(p.clusterId)?.takeIf { !it.isDeleted }?.localClusterId
                             }
                             val visibility = when (p.visibility) {
                                 "PUBLIC" -> Visibility.PUBLIC
                                 else -> Visibility.PRIVATE
                             }
-                            val pulledLocation = p.location?.let {
+                            val pulledLocation = if (locationCleared || p.location == null) {
+                                null
+                            } else {
                                 Location(
-                                    latitude = it.latitude ?: 0.0,
-                                    longitude = it.longitude ?: 0.0,
-                                    locationName = it.locationName ?: "Unknown Location",
+                                    latitude = p.location.latitude ?: 0.0,
+                                    longitude = p.location.longitude ?: 0.0,
+                                    locationName = p.location.locationName ?: "Unknown Location",
                                     isEdited = p.isLocationEdited ?: false
                                 )
                             }
 
                             if (existing != null) {
                                 if (existing.syncStatus == SyncStatus.PENDING) {
-                                    // Preserve pending local edits; only advance server revision
                                     photoDao.updatePhotoRevision(globalPhotoId, p.revision)
                                 } else {
-                                    // Update existing record, PRESERVE local photoUri/variant paths!
+                                    val oldClusterId = existing.clusterId
                                     val updated = existing.copy(
                                         photoName = p.name ?: existing.photoName,
-                                        globalClusterId = p.clusterId,
-                                        clusterId = clusterLocalId,
+                                        globalClusterId = if (clusterCleared) null else p.clusterId,
+                                        clusterId = if (clusterCleared) null else clusterLocalId,
                                         photoUrl = p.photoUrl ?: existing.photoUrl,
                                         previewPhotoUrl = p.previewUrl ?: existing.previewPhotoUrl,
                                         thumbnailPhotoUrl = p.thumbnailUrl ?: existing.thumbnailPhotoUrl,
@@ -893,28 +1090,34 @@ class SyncWorker @AssistedInject constructor(
                                         location = pulledLocation,
                                         isLocationEdited = p.isLocationEdited ?: existing.isLocationEdited,
                                         isDateEdited = p.isDateEdited ?: existing.isDateEdited,
-                                        originalLatitude = p.originalLatitude,
-                                        originalLongitude = p.originalLongitude,
-                                        originalLocationName = p.originalLocationName,
-                                        originalTakenAt = p.originalTakenAt,
+                                        originalLatitude = if (origLocCleared) null else p.originalLatitude,
+                                        originalLongitude = if (origLocCleared) null else p.originalLongitude,
+                                        originalLocationName = if (origLocCleared) null else p.originalLocationName,
+                                        originalTakenAt = if (origTakenCleared) null else p.originalTakenAt,
+                                        clearLocation = false,
+                                        clearCluster = false,
                                         visibility = visibility,
                                         revision = p.revision,
                                         syncStatus = SyncStatus.SYNCED
                                     )
                                     photoDao.updatePhoto(updated)
+                                    if (oldClusterId != null && oldClusterId != updated.clusterId) {
+                                        affectedLocalClusterIds.add(oldClusterId)
+                                    }
+                                    updated.clusterId?.let { affectedLocalClusterIds.add(it) }
                                 }
                             } else {
                                 val downloaded = downloadedByGlobalId[globalPhotoId]
                                 if (downloaded == null && !p.photoUrl.isNullOrBlank()) {
                                     continue
                                 }
-                                val currentDateStr = defaultDateFormatter.format(Date())
+                                val currentDateStr = currentUtcIsoTimestamp()
                                 val safeName = (p.name ?: "photo").replace("[^a-zA-Z0-9._-]".toRegex(), "_")
                                 val fallbackPath = File(picturesDir, "PinPic-Pull-$globalPhotoId-$safeName.jpg").absolutePath
 
                                 val newPhoto = PhotoEntity(
                                     globalPhotoId = globalPhotoId,
-                                    globalClusterId = p.clusterId,
+                                    globalClusterId = if (clusterCleared) null else p.clusterId,
                                     clusterId = clusterLocalId,
                                     photoName = p.name ?: "Untitled",
                                     photoUri = downloaded?.photoPath ?: fallbackPath,
@@ -928,10 +1131,10 @@ class SyncWorker @AssistedInject constructor(
                                     location = pulledLocation,
                                     isLocationEdited = p.isLocationEdited ?: false,
                                     isDateEdited = p.isDateEdited ?: false,
-                                    originalLatitude = p.originalLatitude,
-                                    originalLongitude = p.originalLongitude,
-                                    originalLocationName = p.originalLocationName,
-                                    originalTakenAt = p.originalTakenAt,
+                                    originalLatitude = if (origLocCleared) null else p.originalLatitude,
+                                    originalLongitude = if (origLocCleared) null else p.originalLongitude,
+                                    originalLocationName = if (origLocCleared) null else p.originalLocationName,
+                                    originalTakenAt = if (origTakenCleared) null else p.originalTakenAt,
                                     visibility = visibility,
                                     userId = userId,
                                     revision = p.revision,
@@ -939,26 +1142,49 @@ class SyncWorker @AssistedInject constructor(
                                     syncStatus = SyncStatus.SYNCED
                                 )
                                 photoDao.insertPhoto(newPhoto)
+                                clusterLocalId?.let { affectedLocalClusterIds.add(it) }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Error applying photo delta ${p.photoId}: ${e.message}", e)
+                        batchHadApplyError = true
                     }
                 }
 
-                // 3. Second pass: resolve cluster thumbnailId for photos pulled in the same batch
+                // 3. Resolve cluster thumbnailIds (including across pagination pages)
+                val resolvedThumbClusters = mutableListOf<Long>()
                 for ((globalClusterId, globalThumbId) in pendingClusterThumbnails) {
-                    val thumbLocalId = photoDao.getPhotoByGlobalPhotoId(globalThumbId)?.localPhotoId ?: continue
-                    val cluster = photoDao.getClusterByGlobalClusterId(globalClusterId) ?: continue
-                    if (cluster.syncStatus != SyncStatus.PENDING && cluster.thumbnailId != thumbLocalId) {
+                    val thumbLocalId = photoDao.getPhotoByGlobalPhotoId(globalThumbId)?.takeIf { !it.isDeleted }?.localPhotoId
+                        ?: continue
+                    val cluster = photoDao.getClusterByGlobalClusterId(globalClusterId) ?: run {
+                        resolvedThumbClusters.add(globalClusterId)
+                        continue
+                    }
+                    if (!cluster.isDeleted && cluster.syncStatus != SyncStatus.PENDING && cluster.thumbnailId != thumbLocalId) {
                         photoDao.updateCluster(cluster.copy(thumbnailId = thumbLocalId))
                     }
+                    resolvedThumbClusters.add(globalClusterId)
+                }
+                resolvedThumbClusters.forEach { pendingClusterThumbnails.remove(it) }
+
+                // 4. Recalculate stats or purge empty clusters without bumping localVersion
+                if (affectedLocalClusterIds.isNotEmpty()) {
+                    photoDao.recalculateOrPurgeClustersAfterPull(affectedLocalClusterIds.toList())
                 }
             }
 
             filesToPurge.forEach { purgeLocalPhotoFiles(it) }
-            if (batchHadDownloadFailure) {
+
+            // Do not advance cursor if any download or DB apply error occurred in this batch
+            if (batchHadDownloadFailure || batchHadApplyError) {
                 return false
+            }
+
+            if (body.nextCursor <= currentCursor && body.hasMore) {
+                Log.w(TAG, "Pull cursor did not advance (cursor=$currentCursor, nextCursor=${body.nextCursor}); breaking loop")
+                return true
             }
             dataStoreManager.saveLastSyncedRevision(body.nextCursor)
 
@@ -973,10 +1199,10 @@ class SyncWorker @AssistedInject constructor(
     }
 
     companion object {
-        private const val MAX_RETRY_ATTEMPTS = 5
-        const val TAG = "SyncWorker"
         const val UNIQUE_WORK_NAME = "PinPicSyncWork"
+        private const val TAG = "SyncWorker"
         private const val NOTIFICATION_ID = 1001
         private const val BATCH_SIZE = 50
+        private const val MAX_RETRY_ATTEMPTS = 5
     }
 }

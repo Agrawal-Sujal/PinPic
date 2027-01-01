@@ -50,6 +50,7 @@ import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.MarkerComposable
 import com.google.maps.android.compose.MarkerState
 import com.sunflower.pinpic.domain.map.ClusterNode
+import com.sunflower.pinpic.presentation.common.resolvePhotoModel
 import com.sunflower.pinpic.presentation.map.MapViewModel
 
 // Circle "head" of the pin
@@ -74,15 +75,16 @@ fun PhotoMapMarker(
     onClick: () -> Unit,
     color: Color = MaterialTheme.colorScheme.secondary
 ) {
+    val imageModel = node.thumbnailUrl?.let { resolvePhotoModel(it) }
     val painter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(LocalContext.current)
-            .data(node.thumbnailUrl)
+            .data(imageModel)
             .size(152)
             .crossfade(false)
             .allowHardware(false)
             .build()
     )
-    val markerState = remember(node.id) {
+    val markerState = remember(node.id, node.lat, node.lon) {
         MarkerState(position = LatLng(node.lat, node.lon))
     }
 

@@ -50,6 +50,7 @@ class OtherUserMapViewModel @Inject constructor(
 
     private var geoClusterIndex: GeoClusterIndex? = null
     private var allClusters: List<Cluster> = emptyList()
+    private val clusterKeyByNodePointId = mutableMapOf<String, Cluster>()
 
     init {
         viewModelScope.launch {
@@ -86,16 +87,18 @@ class OtherUserMapViewModel @Inject constructor(
     }
 
     private fun setupClusters(clusterResponses: List<UserClusterResponse>) {
-        val domainClusters = clusterResponses.mapNotNull { dto ->
-            val lat = dto.location?.latitude ?: return@mapNotNull null
-            val lon = dto.location.longitude ?: return@mapNotNull null
+        val keyMap = mutableMapOf<String, Cluster>()
+        val domainClusters = clusterResponses.mapIndexedNotNull { idx, dto ->
+            val lat = dto.location?.latitude ?: return@mapIndexedNotNull null
+            val lon = dto.location.longitude ?: return@mapIndexedNotNull null
 
-            val domainPhotos = dto.photos.map { p ->
+            val syntheticClusterId = idx + 1
+            val domainPhotos = dto.photos.mapIndexed { pIdx, p ->
                 val photoLoc = p.location ?: dto.location
                 Photo(
-                    localPhotoId = abs(p.photoId.hashCode()),
+                    localPhotoId = (idx + 1) * 10000 + pIdx + 1,
                     globalPhotoId = p.photoId,
-                    clusterId = p.clusterId?.toInt(),
+                    clusterId = syntheticClusterId,
                     userId = p.userId.toString(),
                     photoName = p.name ?: "Photo",
                     takenAt = p.takenAt ?: "",
@@ -122,11 +125,11 @@ class OtherUserMapViewModel @Inject constructor(
                 )
             }
 
-            val clusterIdKey = dto.clusterId
-            val clusterGlobalId = clusterIdKey.toLongOrNull()
-            val intId = abs(clusterIdKey.hashCode())
-            Cluster(
-                localClusterId = intId,
+            if (domainPhotos.isEmpty()) return@mapIndexedNotNull null
+
+            val clusterGlobalId = dto.clusterId.toLongOrNull()
+            val cluster = Cluster(
+                localClusterId = syntheticClusterId,
                 globalClusterId = clusterGlobalId,
                 location = Location(
                     latitude = lat,
@@ -140,16 +143,20 @@ class OtherUserMapViewModel @Inject constructor(
                     photoName = "Thumbnail",
                     takenAt = "",
                     editedAt = "",
-                    photoUrl = dto.thumbnailUrl ?: domainPhotos.firstOrNull()?.effectiveThumbnail ?: "",
-                    lowerResolutionPhotoUrl = dto.thumbnailUrl ?: domainPhotos.firstOrNull()?.lowerResolutionPhotoUrl
+                    photoUrl = dto.thumbnailUrl ?: domainPhotos.first().effectiveThumbnail,
+                    lowerResolutionPhotoUrl = dto.thumbnailUrl ?: domainPhotos.first().lowerResolutionPhotoUrl
                 ),
-                photoCount = if (dto.photoCount > 0) dto.photoCount else domainPhotos.size,
+                photoCount = domainPhotos.size,
                 photos = domainPhotos,
                 visibility = Visibility.PUBLIC
             )
+            keyMap[syntheticClusterId.toString()] = cluster
+            cluster
         }
 
         allClusters = domainClusters
+        clusterKeyByNodePointId.clear()
+        clusterKeyByNodePointId.putAll(keyMap)
 
         if (domainClusters.isNotEmpty()) {
             geoClusterIndex = GeoClusterIndex.build(
@@ -196,7 +203,7 @@ class OtherUserMapViewModel @Inject constructor(
         for (leaf in leaves) {
             val pointId = leaf.pointId
             if (pointId != null) {
-                val cluster = allClusters.find { it.localClusterId.toString() == pointId }
+                val cluster = clusterKeyByNodePointId[pointId]
                 if (cluster != null) {
                     photos.addAll(cluster.photos ?: emptyList())
                 }
@@ -210,7 +217,7 @@ class OtherUserMapViewModel @Inject constructor(
         val leaves = index.getLeaves(nodeId)
         val firstLeaf = leaves.firstOrNull() ?: return null
         val pointId = firstLeaf.pointId ?: return null
-        return allClusters.find { it.localClusterId.toString() == pointId }
+        return clusterKeyByNodePointId[pointId]
     }
 
     fun getPhotosAndClusterForNode(nodeId: Long): Pair<List<Photo>, Cluster?> {
