@@ -20,7 +20,7 @@ sealed class Screen {
 
     /**
      * Main app shell with the bottom navigation bar.
-     * Nested nav (Map / Album / Chat) lives inside this destination.
+     * Nested nav (Map / Gallery / Events / Search / Profile) lives inside this destination.
      */
     data object Main : Screen()
     data object SignUp: Screen()
