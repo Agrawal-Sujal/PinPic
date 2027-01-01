@@ -155,6 +155,10 @@ class MapViewModel @Inject constructor(
         return photos.distinctBy { it.localPhotoId }
     }
 
+    fun getChildrenForNode(nodeId: Long): List<ClusterNode> {
+        return mapClusteringSystem.getChildren(nodeId)
+    }
+
     suspend fun getPhotosAndClusterForNode(nodeId: Long): Pair<List<Photo>, Cluster?> {
         val leaves = mapClusteringSystem.getLeaves(nodeId)
         val firstClusterId = leaves.firstNotNullOfOrNull { it.pointId?.toIntOrNull() }

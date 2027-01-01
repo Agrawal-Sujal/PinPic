@@ -76,6 +76,7 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.CameraPositionState
@@ -478,12 +479,46 @@ fun MapScreen(
                                 flat = true,
                                 onClick = {
                                     coroutineScope.launch {
-                                        val photos = viewModel.getPhotosForNode(node.id)
-                                        if (photos.isNotEmpty()) {
-                                            selectedClusterPhotos = photos
-                                            // Never fabricate Cluster(localClusterId = node.id.toInt()) for merged nodes
+                                        val children = viewModel.getChildrenForNode(node.id)
+                                        val currentZoom = cameraPositionState.position.zoom
+                                        val maxZoom = 20f
+                                        val targetZoom = (node.zoom + 1).toFloat().coerceAtMost(maxZoom)
+                                        val hasDistinctCoords = children.any { child ->
+                                            child.lat != children.first().lat || child.lon != children.first().lon
+                                        }
+
+                                        if (children.isNotEmpty() && currentZoom < maxZoom && hasDistinctCoords) {
+                                            selectedClusterPhotos = null
                                             selectedCluster = null
-                                            isClusterClick = true
+                                            isClusterClick = false
+
+                                            val boundsBuilder = LatLngBounds.builder()
+                                            children.forEach { child ->
+                                                boundsBuilder.include(LatLng(child.lat, child.lon))
+                                            }
+                                            val bounds = boundsBuilder.build()
+                                            val center = LatLng(node.lat, node.lon)
+
+                                            cameraPositionState.animate(
+                                                update = CameraUpdateFactory.newLatLngBounds(bounds, 120),
+                                                durationMs = 450
+                                            )
+                                            // Ensure camera reaches at least node.zoom + 1 so the merged cluster actually splits
+                                            if (cameraPositionState.position.zoom < targetZoom) {
+                                                cameraPositionState.animate(
+                                                    update = CameraUpdateFactory.newLatLngZoom(center, targetZoom),
+                                                    durationMs = 250
+                                                )
+                                            }
+                                        } else {
+                                            // Fallback: co-located children at max zoom — show photos instead of a no-op
+                                            val photos = viewModel.getPhotosForNode(node.id)
+                                            if (photos.isNotEmpty()) {
+                                                selectedClusterPhotos = photos
+                                                // Never fabricate Cluster(localClusterId = node.id.toInt()) for merged nodes
+                                                selectedCluster = null
+                                                isClusterClick = true
+                                            }
                                         }
                                     }
                                     true
