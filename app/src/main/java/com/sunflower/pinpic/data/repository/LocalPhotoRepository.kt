@@ -164,6 +164,56 @@ class LocalPhotoRepository @Inject constructor(
         return result
     }
 
+    /**
+     * Atomically inserts new photos directly into an existing cluster and recalculates stats.
+     */
+    suspend fun addNewPhotosToExistingCluster(
+        photos: List<Photo>,
+        clusterId: Int
+    ): Boolean {
+        if (photos.isEmpty()) return false
+        return try {
+            val updated = database.withTransaction {
+                val targetCluster = dao.getClusterById(clusterId) ?: return@withTransaction false
+                if (targetCluster.isDeleted) return@withTransaction false
+
+                photos.forEach { photo ->
+                    dao.insertPhoto(
+                        photo.toEntity().copy(
+                            clusterId = clusterId,
+                            globalClusterId = targetCluster.globalClusterId,
+                            location = targetCluster.location,
+                            clearLocation = false,
+                            clearCluster = false,
+                            localVersion = 1L,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    )
+                }
+
+                cleanupOrRecalculateClustersLocked(listOf(clusterId))
+                true
+            }
+            if (updated) syncScheduler.scheduleSync()
+            updated
+        } catch (e: Exception) {
+            Log.e(TAG, "addNewPhotosToExistingCluster failed", e)
+            false
+        }
+    }
+
+    /**
+     * Returns all non-deleted local photos for picker UIs (e.g. Add from Gallery in cluster sheet).
+     */
+    suspend fun getAllPhotosSnapshot(): List<Photo> {
+        return try {
+            dao.getAllPhotos().filter { !it.isDeleted }.map { it.toDomain() }
+        } catch (e: Exception) {
+            Log.e(TAG, "getAllPhotosSnapshot failed", e)
+            emptyList()
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updatePhoto(photo: Photo): Boolean {
         return try {
@@ -325,13 +375,47 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun addPhotosInCluster(photos: List<Photo>, cluster: Cluster): Boolean {
         return try {
+            val now = currentUtcIsoTimestamp()
             val updated = database.withTransaction {
                 val clusterId = cluster.localClusterId
                 val targetCluster = dao.getClusterById(clusterId) ?: return@withTransaction false
                 if (targetCluster.isDeleted) return@withTransaction false
                 val photoIds = photos.map { it.localPhotoId }
                 val previousClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
-                dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster.globalClusterId)
+                val targetLocation = targetCluster.location
+
+                val existingPhotos = dao.getPhotosByIds(photoIds)
+                existingPhotos.forEach { existing ->
+                    if (existing.isDeleted || existing.clusterId == clusterId) return@forEach
+                    val oldLoc = existing.location
+                    val locationChanged = (oldLoc == null) != (targetLocation == null) ||
+                        (oldLoc != null && targetLocation != null && (
+                            kotlin.math.abs(oldLoc.latitude - targetLocation.latitude) >= 1e-6 ||
+                                kotlin.math.abs(oldLoc.longitude - targetLocation.longitude) >= 1e-6
+                            ))
+
+                    val isLocEdited = if (locationChanged) true else existing.isLocationEdited
+                    val origLat = if (locationChanged && !existing.isLocationEdited) oldLoc?.latitude else existing.originalLatitude
+                    val origLng = if (locationChanged && !existing.isLocationEdited) oldLoc?.longitude else existing.originalLongitude
+                    val origName = if (locationChanged && !existing.isLocationEdited) oldLoc?.locationName else existing.originalLocationName
+
+                    dao.updatePhoto(
+                        existing.copy(
+                            clusterId = clusterId,
+                            globalClusterId = targetCluster.globalClusterId,
+                            location = targetLocation?.copy(isEdited = isLocEdited) ?: oldLoc,
+                            isLocationEdited = isLocEdited,
+                            originalLatitude = origLat,
+                            originalLongitude = origLng,
+                            originalLocationName = origName,
+                            clearLocation = false,
+                            clearCluster = false,
+                            editedAt = now,
+                            localVersion = existing.localVersion + 1L,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    )
+                }
 
                 val affectedClusterIds = (previousClusterIds + clusterId).distinct()
                 cleanupOrRecalculateClustersLocked(affectedClusterIds)

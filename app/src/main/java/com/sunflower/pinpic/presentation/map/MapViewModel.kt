@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.gms.maps.model.LatLng
 import com.sunflower.pinpic.common.ImageUtils
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
+import com.sunflower.pinpic.data.local.entity.Visibility
 import com.sunflower.pinpic.data.remote.api.LocationApi
 import com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto
 import com.sunflower.pinpic.data.repository.LocalPhotoRepository
@@ -192,6 +193,187 @@ class MapViewModel @Inject constructor(
             camera.value?.let { state ->
                 val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
                 _uiState.update { it.copy(visibleNodes = newNodes) }
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun updatePhotosVisibility(photos: List<Photo>, visibility: Visibility) {
+        viewModelScope.launch {
+            val ok = localPhotoRepository.updatePhotosVisibility(photos, visibility)
+            if (ok) {
+                mapClusteringSystem.rebuild()
+                camera.value?.let { state ->
+                    val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
+                    _uiState.update { it.copy(visibleNodes = newNodes) }
+                }
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun editPhotoDetails(
+        photo: Photo,
+        newName: String,
+        newVisibility: Visibility,
+        newLocation: Location?,
+        newTakenAt: String,
+        resetLocation: Boolean,
+        resetDate: Boolean,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val ok = localPhotoRepository.editPhotoDetails(
+                photo = photo,
+                newName = newName,
+                newVisibility = newVisibility,
+                newLocation = newLocation,
+                newTakenAt = newTakenAt,
+                resetLocation = resetLocation,
+                resetDate = resetDate
+            )
+            if (ok) {
+                mapClusteringSystem.rebuild()
+                camera.value?.let { state ->
+                    val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
+                    _uiState.update { it.copy(visibleNodes = newNodes) }
+                }
+            }
+            onComplete?.invoke(ok)
+        }
+    }
+
+    suspend fun getAllPhotosForPicker(): List<Photo> {
+        return withContext(Dispatchers.IO) {
+            localPhotoRepository.getAllPhotosSnapshot()
+        }
+    }
+
+    suspend fun getPhotosOfCluster(clusterId: Int): List<Photo> {
+        return withContext(Dispatchers.IO) {
+            localPhotoRepository.getPhotosOfCluster(clusterId)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun addExistingPhotosToCluster(
+        photos: List<Photo>,
+        cluster: Cluster?,
+        fallbackLocation: Location?,
+        onComplete: ((Int?, List<Photo>) -> Unit)? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (photos.isEmpty()) return@launch
+            val targetClusterId = if (cluster != null) {
+                val ok = localPhotoRepository.addPhotosInCluster(photos, cluster)
+                if (ok) cluster.localClusterId else null
+            } else if (fallbackLocation != null) {
+                val (newId, _) = localPhotoRepository.savePhotosWithNewCluster(
+                    photos = photos,
+                    location = fallbackLocation
+                )
+                newId.takeIf { it > 0 }
+            } else {
+                null
+            }
+
+            if (targetClusterId != null) {
+                mapClusteringSystem.rebuild()
+                camera.value?.let { state ->
+                    val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
+                    _uiState.update { it.copy(visibleNodes = newNodes) }
+                }
+                val refreshed = localPhotoRepository.getPhotosOfCluster(targetClusterId)
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(targetClusterId, refreshed)
+                }
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun importPhotosIntoCluster(
+        context: Context,
+        uris: List<Uri>,
+        cluster: Cluster?,
+        fallbackLocation: Location,
+        onComplete: ((Int?, List<Photo>) -> Unit)? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (uris.isEmpty()) return@launch
+            val resolver = context.contentResolver
+            val filePrefixFormatter = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS", Locale.US)
+            val utcIsoFormatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val nowIso = utcIsoFormatter.format(Date())
+            val userId = dataStoreManager.userIdFlow.first()
+            val picturesDir = (context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir).apply {
+                mkdirs()
+            }
+            val targetLocation = cluster?.location ?: fallbackLocation
+            val savedPhotos = mutableListOf<Photo>()
+
+            uris.forEachIndexed { index, uri ->
+                try {
+                    val fileName = "PinPic-Import-${filePrefixFormatter.format(Date())}-$index.jpg"
+                    val destFile = File(picturesDir, fileName)
+                    val inputStream = resolver.openInputStream(uri) ?: return@forEachIndexed
+                    inputStream.use { input ->
+                        FileOutputStream(destFile).use { outputStream ->
+                            input.copyTo(outputStream)
+                        }
+                    }
+                    val variants = if (destFile.exists()) {
+                        ImageUtils.generateVariants(
+                            context = context,
+                            originalUriString = destFile.absolutePath,
+                            photoKey = fileName
+                        )
+                    } else null
+
+                    savedPhotos.add(
+                        Photo(
+                            userId = userId ?: "unknown",
+                            photoName = fileName,
+                            takenAt = nowIso,
+                            editedAt = nowIso,
+                            location = targetLocation,
+                            photoUrl = destFile.absolutePath,
+                            previewPhotoUrl = variants?.previewPath,
+                            lowerResolutionPhotoUrl = variants?.thumbnailPath
+                        )
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            if (savedPhotos.isEmpty()) return@launch
+
+            val targetClusterId = if (cluster != null) {
+                val ok = localPhotoRepository.addNewPhotosToExistingCluster(savedPhotos, cluster.localClusterId)
+                if (ok) cluster.localClusterId else null
+            } else {
+                val (newId, _) = localPhotoRepository.savePhotosWithNewCluster(
+                    photos = savedPhotos,
+                    location = targetLocation
+                )
+                newId.takeIf { it > 0 }
+            }
+
+            if (targetClusterId != null) {
+                mapClusteringSystem.rebuild()
+                camera.value?.let { state ->
+                    val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
+                    _uiState.update { it.copy(visibleNodes = newNodes) }
+                }
+                val refreshed = localPhotoRepository.getPhotosOfCluster(targetClusterId)
+                withContext(Dispatchers.Main) {
+                    onComplete?.invoke(targetClusterId, refreshed)
+                }
             }
         }
     }
