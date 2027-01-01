@@ -790,6 +790,8 @@ fun MapScreen(
             },
             sheetState = sheetState,
             dragHandle = null,
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.fillMaxSize()
         ) {
             com.sunflower.pinpic.presentation.map.components.SelectedClusterGallerySheet(
@@ -813,6 +815,113 @@ fun MapScreen(
                         selectedCluster = updatedCluster
                     }
                 } else null,
+                onEditPhoto = { photo, newName, newVisibility, newLocation, newTakenAt, resetLocation, resetDate ->
+                    viewModel.editPhotoDetails(
+                        photo = photo,
+                        newName = newName,
+                        newVisibility = newVisibility,
+                        newLocation = newLocation,
+                        newTakenAt = newTakenAt,
+                        resetLocation = resetLocation,
+                        resetDate = resetDate,
+                        onComplete = { ok ->
+                            if (ok) {
+                                coroutineScope.launch {
+                                    val cid = selectedCluster?.localClusterId
+                                    if (cid != null) {
+                                        val refreshed = viewModel.getPhotosOfCluster(cid)
+                                        if (refreshed.isEmpty()) {
+                                            selectedClusterPhotos = null
+                                            selectedCluster = null
+                                            isClusterClick = false
+                                        } else {
+                                            selectedClusterPhotos = refreshed
+                                            selectedCluster = selectedCluster?.copy(photoCount = refreshed.size)
+                                        }
+                                    } else {
+                                        selectedClusterPhotos = selectedClusterPhotos?.map { existing ->
+                                            if (existing.localPhotoId == photo.localPhotoId) {
+                                                existing.copy(
+                                                    photoName = newName,
+                                                    visibility = newVisibility,
+                                                    location = newLocation,
+                                                    takenAt = newTakenAt
+                                                )
+                                            } else existing
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    )
+                },
+                onUpdateVisibility = { photos, visibility ->
+                    val ids = photos.map { it.localPhotoId }.toSet()
+                    viewModel.updatePhotosVisibility(photos, visibility)
+                    selectedClusterPhotos = selectedClusterPhotos?.map { existing ->
+                        if (existing.localPhotoId in ids) existing.copy(visibility = visibility) else existing
+                    }
+                },
+                onSearchLocations = { query -> viewModel.searchLocations(query) },
+                onAddNewPhotos = { uris ->
+                    val fallbackLoc = selectedCluster?.location
+                        ?: selectedClusterPhotos?.firstOrNull()?.location
+                        ?: com.sunflower.pinpic.domain.model.Location(
+                            latitude = cameraPositionState.position.target.latitude,
+                            longitude = cameraPositionState.position.target.longitude,
+                            locationName = "Unknown Location"
+                        )
+                    viewModel.importPhotosIntoCluster(
+                        context = context,
+                        uris = uris,
+                        cluster = selectedCluster,
+                        fallbackLocation = fallbackLoc,
+                        onComplete = { newClusterId, refreshed ->
+                            if (refreshed.isNotEmpty()) {
+                                selectedClusterPhotos = refreshed
+                                if (selectedCluster != null) {
+                                    selectedCluster = selectedCluster?.copy(photoCount = refreshed.size)
+                                } else if (newClusterId != null) {
+                                    selectedCluster = com.sunflower.pinpic.domain.model.Cluster(
+                                        localClusterId = newClusterId,
+                                        location = fallbackLoc,
+                                        photoCount = refreshed.size,
+                                        thumbnail = refreshed.firstOrNull(),
+                                        photos = refreshed
+                                    )
+                                    isClusterClick = false
+                                }
+                            }
+                        }
+                    )
+                },
+                onAddExistingPhotos = { photos ->
+                    val fallbackLoc = selectedCluster?.location
+                        ?: selectedClusterPhotos?.firstOrNull()?.location
+                    viewModel.addExistingPhotosToCluster(
+                        photos = photos,
+                        cluster = selectedCluster,
+                        fallbackLocation = fallbackLoc,
+                        onComplete = { newClusterId, refreshed ->
+                            if (refreshed.isNotEmpty()) {
+                                selectedClusterPhotos = refreshed
+                                if (selectedCluster != null) {
+                                    selectedCluster = selectedCluster?.copy(photoCount = refreshed.size)
+                                } else if (newClusterId != null && fallbackLoc != null) {
+                                    selectedCluster = com.sunflower.pinpic.domain.model.Cluster(
+                                        localClusterId = newClusterId,
+                                        location = fallbackLoc,
+                                        photoCount = refreshed.size,
+                                        thumbnail = refreshed.firstOrNull(),
+                                        photos = refreshed
+                                    )
+                                    isClusterClick = false
+                                }
+                            }
+                        }
+                    )
+                },
+                onLoadGalleryPhotos = { viewModel.getAllPhotosForPicker() },
                 onDeletePhotos = { photos ->
                     val deletedIds = photos.map { it.localPhotoId }.toSet()
                     viewModel.deletePhotos(photos)

@@ -195,7 +195,9 @@ fun GalleryContent(
         resetDate: Boolean
     ) -> Unit)? = null,
     onSearchLocations: (suspend (String) -> kotlin.Result<List<com.sunflower.pinpic.data.remote.dto.LocationSuggestionDto>>)? = null,
-    onSelectionModeChange: ((Boolean) -> Unit)? = null
+    onSelectionModeChange: ((Boolean) -> Unit)? = null,
+    forceSelectionMode: Boolean = false,
+    onExitSelectionMode: (() -> Unit)? = null
 ) {
     var selectedPhotoId by remember { mutableStateOf<Int?>(null) }
     var selectedPhotoIds by remember { mutableStateOf(emptySet<Int>()) }
@@ -207,7 +209,7 @@ fun GalleryContent(
     var showVisibilityBottomSheet by remember { mutableStateOf(false) }
     var photoToEdit by remember { mutableStateOf<Photo?>(null) }
 
-    val inSelectionMode = selectedPhotoIds.isNotEmpty()
+    val inSelectionMode = selectedPhotoIds.isNotEmpty() || forceSelectionMode
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -244,6 +246,7 @@ fun GalleryContent(
     if (inSelectionMode) {
         BackHandler {
             selectedPhotoIds = emptySet()
+            onExitSelectionMode?.invoke()
         }
     }
 
@@ -262,13 +265,17 @@ fun GalleryContent(
                     onSelectAll = {
                         selectedPhotoIds = allPhotos.map { it.localPhotoId }.toSet()
                     },
-                    onClearSelection = { selectedPhotoIds = emptySet() },
+                    onClearSelection = {
+                        selectedPhotoIds = emptySet()
+                        onExitSelectionMode?.invoke()
+                    },
                     onChangeVisibility = { showVisibilityBottomSheet = true },
                     onShare = { /* No-op as requested */ },
                     onInfo = { showGalleryInfoDialog = true },
                     onSaveToDevice = {
                         val toSave = selectedPhotos.toList()
                         selectedPhotoIds = emptySet()
+                        onExitSelectionMode?.invoke()
                         Toast.makeText(
                             context,
                             if (toSave.size == 1) "Saving photo..." else "Saving ${toSave.size} photos...",
@@ -286,7 +293,13 @@ fun GalleryContent(
                         }
                     },
                     onDelete = { showDeleteConfirmDialog = true },
-                    onEdit = onEdit
+                    onEdit = onEdit ?: if (onEditPhoto != null) {
+                        {
+                            selectedPhotos.firstOrNull()?.let { target ->
+                                photoToEdit = target
+                            }
+                        }
+                    } else null
                 )
             } else if (showHeader) {
                 // Top Bar
