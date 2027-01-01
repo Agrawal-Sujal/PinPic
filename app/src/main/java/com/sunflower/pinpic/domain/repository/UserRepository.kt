@@ -16,7 +16,11 @@ interface UserRepository {
 
     suspend fun searchUsers(query: String): Result<List<UserProfileResponse>>
     suspend fun getUserProfile(userId: String): Result<UserProfileResponse>
-    suspend fun getUserPhotos(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserPhotoResponse>>
+    suspend fun getUserPhotos(
+        userId: String,
+        page: Int = 0,
+        size: Int = 24
+    ): Result<com.sunflower.pinpic.data.remote.dto.UserPhotoPageResponse>
     suspend fun getUserClusters(userId: String): Result<List<com.sunflower.pinpic.data.remote.dto.UserClusterResponse>>
     suspend fun followUser(userId: String): Result<Unit>
     suspend fun unfollowUser(userId: String): Result<Unit>
