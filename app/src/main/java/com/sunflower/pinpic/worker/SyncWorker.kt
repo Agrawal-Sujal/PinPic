@@ -595,8 +595,11 @@ class SyncWorker @AssistedInject constructor(
         }
 
         // Stage 4: Clusters delete (only empty clusters should ever be pending delete)
+        val skippedClusterDeleteIds = mutableSetOf<Int>()
         while (true) {
-            val batch = photoDao.getPendingClusterDeletes().take(BATCH_SIZE)
+            val batch = photoDao.getPendingClusterDeletes()
+                .filter { it.localClusterId !in skippedClusterDeleteIds }
+                .take(BATCH_SIZE)
             if (batch.isEmpty()) break
 
             val snapshot = mutableMapOf<Int, Long>()
@@ -611,6 +614,7 @@ class SyncWorker @AssistedInject constructor(
                     if (refreshed != null) {
                         photoDao.updateCluster(refreshed.copy(isDeleted = false, syncStatus = SyncStatus.PENDING))
                     }
+                    skippedClusterDeleteIds.add(localId)
                     continue
                 }
                 val globalClusterId = cluster.globalClusterId
@@ -650,9 +654,15 @@ class SyncWorker @AssistedInject constructor(
             val rejectedIds = pushResponse.body()!!.rejectedClusters.orEmpty()
                 .mapNotNull { r ->
                     Log.w(TAG, "Server rejected cluster delete: localId=${r.localId}, globalId=${r.globalId}, reason=${r.reason}")
-                    r.localId?.toIntOrNull()
+                    val id = r.localId?.toIntOrNull()
+                    if (id != null && r.reason != "CLUSTER_DELETED" && r.reason != "CLUSTER_NOT_FOUND") {
+                        id
+                    } else {
+                        null
+                    }
                 }
                 .toSet()
+            skippedClusterDeleteIds.addAll(rejectedIds)
 
             appDatabase.withTransaction {
                 for ((localId, snapshotVersion) in snapshot) {
