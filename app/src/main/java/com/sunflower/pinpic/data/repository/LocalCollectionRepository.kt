@@ -60,6 +60,74 @@ class LocalCollectionRepository @Inject constructor(
         return id
     }
 
+    suspend fun addPhotosToCollection(id: String, photosToAdd: List<Photo>) {
+        if (photosToAdd.isEmpty()) return
+        val entity = collectionDao.getCollectionById(id) ?: return
+        val updatedIds = (entity.parsedPhotoIds() + photosToAdd.map { it.localPhotoId }).distinct()
+        val updatedPhotos = if (updatedIds.isNotEmpty()) {
+            photoDao.getPhotosByIds(updatedIds).map { it.toDomain() }
+        } else {
+            emptyList()
+        }
+        val sortedDates = updatedPhotos.mapNotNull { it.takenAt.takeIf { d -> d.isNotBlank() } }.sorted()
+        val coverId = entity.coverPhotoId?.takeIf { it in updatedIds } ?: updatedIds.firstOrNull()
+        collectionDao.updateCollection(
+            entity.copy(
+                photoIdsCsv = updatedIds.joinToString(","),
+                coverPhotoId = coverId,
+                startDate = sortedDates.firstOrNull(),
+                endDate = sortedDates.lastOrNull(),
+                updatedAt = isoFormat.format(Date())
+            )
+        )
+    }
+
+    suspend fun removePhotoFromCollection(id: String, localPhotoId: Int) {
+        val entity = collectionDao.getCollectionById(id) ?: return
+        val updatedIds = entity.parsedPhotoIds().filter { it != localPhotoId }
+        val updatedPhotos = if (updatedIds.isNotEmpty()) {
+            photoDao.getPhotosByIds(updatedIds).map { it.toDomain() }
+        } else {
+            emptyList()
+        }
+        val sortedDates = updatedPhotos.mapNotNull { it.takenAt.takeIf { d -> d.isNotBlank() } }.sorted()
+        val coverId = if (entity.coverPhotoId == localPhotoId) {
+            updatedIds.firstOrNull()
+        } else {
+            entity.coverPhotoId?.takeIf { it in updatedIds } ?: updatedIds.firstOrNull()
+        }
+        collectionDao.updateCollection(
+            entity.copy(
+                photoIdsCsv = updatedIds.joinToString(","),
+                coverPhotoId = coverId,
+                startDate = sortedDates.firstOrNull(),
+                endDate = sortedDates.lastOrNull(),
+                updatedAt = isoFormat.format(Date())
+            )
+        )
+    }
+
+    suspend fun updateCollectionDetails(
+        id: String,
+        type: CollectionType,
+        title: String,
+        description: String?,
+        coverPhotoId: Int?
+    ) {
+        val entity = collectionDao.getCollectionById(id) ?: return
+        val validIds = entity.parsedPhotoIds()
+        val resolvedCoverId = coverPhotoId?.takeIf { it in validIds } ?: entity.coverPhotoId
+        collectionDao.updateCollection(
+            entity.copy(
+                type = type.key,
+                title = title.trim().ifBlank { "${type.label} Story" },
+                description = description?.trim()?.takeIf { it.isNotBlank() },
+                coverPhotoId = resolvedCoverId,
+                updatedAt = isoFormat.format(Date())
+            )
+        )
+    }
+
     suspend fun deleteCollection(id: String) {
         collectionDao.softDeleteCollection(id, isoFormat.format(Date()))
     }
