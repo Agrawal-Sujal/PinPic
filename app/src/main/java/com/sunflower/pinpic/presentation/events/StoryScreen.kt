@@ -22,8 +22,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -66,6 +69,8 @@ import com.sunflower.pinpic.data.local.entity.CollectionType
 import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.domain.model.PhotoCollection
 import com.sunflower.pinpic.presentation.common.FullScreenPhotoViewer
+import com.sunflower.pinpic.presentation.events.components.AddPhotosBottomSheet
+import com.sunflower.pinpic.presentation.events.components.EditCollectionBottomSheet
 import com.sunflower.pinpic.presentation.events.components.TripReplayOverlay
 import java.io.File
 
@@ -81,6 +86,9 @@ fun StoryScreen(
 
     val uiState by viewModel.uiState.collectAsState()
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showEditSheet by remember { mutableStateOf(false) }
+    var showAddPhotosSheet by remember { mutableStateOf(false) }
+    var photoToRemove by remember { mutableStateOf<Photo?>(null) }
     var selectedPhotoIndex by remember { mutableStateOf<Int?>(null) }
 
     when {
@@ -97,6 +105,9 @@ fun StoryScreen(
             val onPhotoClick: (Photo) -> Unit = { photo ->
                 val idx = collection.photos.indexOfFirst { it.localPhotoId == photo.localPhotoId }
                 if (idx >= 0) selectedPhotoIndex = idx
+            }
+            val onRemovePhotoClick: (Photo) -> Unit = { photo ->
+                photoToRemove = photo
             }
 
             Column(
@@ -143,24 +154,90 @@ fun StoryScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Filled.Delete,
-                                contentDescription = "Delete collection",
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showAddPhotosSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = "Add photos"
+                                )
+                            }
+                            IconButton(onClick = { showEditSheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Edit collection details"
+                                )
+                            }
+                            IconButton(onClick = { showDeleteDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Delete collection",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
 
                 // Polymorphic dispatch matching Web's StoryPage.jsx
                 when (collection.type) {
-                    CollectionType.TRIP -> TripStoryLayout(collection, onPhotoClick)
-                    CollectionType.VISIT -> VisitStoryLayout(collection, onPhotoClick)
-                    CollectionType.EVENT -> EventStoryLayout(collection, onPhotoClick)
-                    CollectionType.DAY_OUT -> DayOutStoryLayout(collection, onPhotoClick)
-                    CollectionType.CUSTOM -> CustomStoryLayout(collection, onPhotoClick)
+                    CollectionType.TRIP -> TripStoryLayout(collection, onPhotoClick, onRemovePhotoClick)
+                    CollectionType.VISIT -> VisitStoryLayout(collection, onPhotoClick, onRemovePhotoClick)
+                    CollectionType.EVENT -> EventStoryLayout(collection, onPhotoClick, onRemovePhotoClick)
+                    CollectionType.DAY_OUT -> DayOutStoryLayout(collection, onPhotoClick, onRemovePhotoClick)
+                    CollectionType.CUSTOM -> CustomStoryLayout(collection, onPhotoClick, onRemovePhotoClick)
                 }
+            }
+
+            if (showEditSheet) {
+                EditCollectionBottomSheet(
+                    collection = collection,
+                    onDismissRequest = { showEditSheet = false },
+                    onSave = { type, title, description, coverId ->
+                        showEditSheet = false
+                        viewModel.updateDetails(collectionId, type, title, description, coverId)
+                    }
+                )
+            }
+
+            if (showAddPhotosSheet) {
+                val existingIds = remember(collection.photos) {
+                    collection.photos.map { it.localPhotoId }.toSet()
+                }
+                val availableToAdd = remember(uiState.allPhotos, existingIds) {
+                    uiState.allPhotos.filterNot { it.localPhotoId in existingIds }
+                }
+                AddPhotosBottomSheet(
+                    availablePhotos = availableToAdd,
+                    onDismissRequest = { showAddPhotosSheet = false },
+                    onAddPhotos = { chosen ->
+                        showAddPhotosSheet = false
+                        viewModel.addPhotos(collectionId, chosen)
+                    }
+                )
+            }
+
+            if (photoToRemove != null) {
+                AlertDialog(
+                    onDismissRequest = { photoToRemove = null },
+                    title = { Text("Remove Photo") },
+                    text = { Text("Remove this photo from the collection? It will remain in your gallery and on the map.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val target = photoToRemove
+                            photoToRemove = null
+                            if (target != null) {
+                                viewModel.removePhoto(collectionId, target.localPhotoId)
+                            }
+                        }) {
+                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { photoToRemove = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
             }
 
             if (selectedPhotoIndex != null && collection.photos.isNotEmpty()) {
@@ -199,7 +276,8 @@ fun StoryScreen(
 @Composable
 private fun TripStoryLayout(
     collection: PhotoCollection,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     val geoPhotos = remember(collection.photos) {
         collection.photos.filter { it.location != null }
@@ -316,7 +394,11 @@ private fun TripStoryLayout(
                     }
                 }
                 item {
-                    StoryPhotoGrid(photos = photos, onPhotoClick = onPhotoClick)
+                    StoryPhotoGrid(
+                        photos = photos,
+                        onPhotoClick = onPhotoClick,
+                        onRemovePhotoClick = onRemovePhotoClick
+                    )
                 }
             }
         }
@@ -347,7 +429,8 @@ private fun TripStoryLayout(
 @Composable
 private fun VisitStoryLayout(
     collection: PhotoCollection,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -357,7 +440,11 @@ private fun VisitStoryLayout(
             StoryHeroHeader(collection)
         }
         item {
-            StoryPhotoGrid(photos = collection.photos, onPhotoClick = onPhotoClick)
+            StoryPhotoGrid(
+                photos = collection.photos,
+                onPhotoClick = onPhotoClick,
+                onRemovePhotoClick = onRemovePhotoClick
+            )
         }
     }
 }
@@ -365,7 +452,8 @@ private fun VisitStoryLayout(
 @Composable
 private fun EventStoryLayout(
     collection: PhotoCollection,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     // Group by time-of-day buckets matching Web's groupPhotosByTimeOfDay
     val buckets = remember(collection.photos) {
@@ -406,7 +494,11 @@ private fun EventStoryLayout(
                 )
             }
             item {
-                StoryPhotoGrid(photos = photos, onPhotoClick = onPhotoClick)
+                StoryPhotoGrid(
+                    photos = photos,
+                    onPhotoClick = onPhotoClick,
+                    onRemovePhotoClick = onRemovePhotoClick
+                )
             }
         }
     }
@@ -415,7 +507,8 @@ private fun EventStoryLayout(
 @Composable
 private fun DayOutStoryLayout(
     collection: PhotoCollection,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     val stops = remember(collection.photos) {
         collection.photos.groupBy { it.location?.locationName ?: "Stop" }.entries.toList()
@@ -461,7 +554,11 @@ private fun DayOutStoryLayout(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                StoryPhotoGrid(photos = photos, onPhotoClick = onPhotoClick)
+                StoryPhotoGrid(
+                    photos = photos,
+                    onPhotoClick = onPhotoClick,
+                    onRemovePhotoClick = onRemovePhotoClick
+                )
             }
         }
     }
@@ -470,7 +567,8 @@ private fun DayOutStoryLayout(
 @Composable
 private fun CustomStoryLayout(
     collection: PhotoCollection,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -478,7 +576,11 @@ private fun CustomStoryLayout(
     ) {
         item { StoryHeroHeader(collection) }
         item {
-            StoryPhotoGrid(photos = collection.photos, onPhotoClick = onPhotoClick)
+            StoryPhotoGrid(
+                photos = collection.photos,
+                onPhotoClick = onPhotoClick,
+                onRemovePhotoClick = onRemovePhotoClick
+            )
         }
     }
 }
@@ -550,7 +652,8 @@ private fun StoryHeroHeader(collection: PhotoCollection) {
 @Composable
 private fun StoryPhotoGrid(
     photos: List<Photo>,
-    onPhotoClick: (Photo) -> Unit
+    onPhotoClick: (Photo) -> Unit,
+    onRemovePhotoClick: (Photo) -> Unit
 ) {
     val rows = photos.chunked(3)
     Column(
@@ -583,6 +686,23 @@ private fun StoryPhotoGrid(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.6f))
+                                    .clickable { onRemovePhotoClick(photo) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Remove photo from collection",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     } else {
                         Spacer(modifier = Modifier.weight(1f))

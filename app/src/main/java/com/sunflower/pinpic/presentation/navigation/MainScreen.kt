@@ -19,20 +19,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -64,7 +61,6 @@ sealed class MainTab(val icon: ImageVector, val filledIcon: ImageVector, val lab
     data object Gallery : MainTab(Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary, "Gallery")
     data object Events : MainTab(Icons.Outlined.AutoAwesome, Icons.Filled.AutoAwesome, "Events")
     data object Search : MainTab(Icons.Outlined.Search, Icons.Filled.Search, "Search")
-    data object Chat : MainTab(Icons.Outlined.Chat, Icons.Filled.Chat, "Chat")
     data object Profile : MainTab(Icons.Outlined.Person, Icons.Filled.Person, "Profile")
 }
 
@@ -130,9 +126,6 @@ fun MainScreen(
                             )
                         }
                     )
-                }
-                entry<MainTab.Chat> {
-                    DummyScreen("Coming Soon")
                 }
                 entry<MainTab.Profile> {
                     ProfileScreen(
@@ -272,11 +265,6 @@ fun CustomFloatingBottomNavigation(
                 onClick = { onTabSelected(MainTab.Search) }
             )
             BottomNavItem(
-                tab = MainTab.Chat,
-                isSelected = currentTab == MainTab.Chat,
-                onClick = { onTabSelected(MainTab.Chat) }
-            )
-            BottomNavItem(
                 tab = MainTab.Profile,
                 isSelected = currentTab == MainTab.Profile,
                 onClick = { onTabSelected(MainTab.Profile) }
@@ -314,20 +302,6 @@ fun BottomNavItem(
                 alpha = 0.6f
             ),
             modifier = Modifier.size(26.dp)
-        )
-    }
-}
-
-
-
-@Composable
-fun DummyScreen(title: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            modifier = Modifier,
-            text = title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground
         )
     }
 }
