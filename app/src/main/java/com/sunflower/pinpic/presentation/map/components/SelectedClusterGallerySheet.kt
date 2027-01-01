@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.sunflower.pinpic.data.local.entity.Visibility
@@ -46,6 +47,7 @@ import com.sunflower.pinpic.domain.model.Photo
 import com.sunflower.pinpic.presentation.common.resolvePhotoModel
 import com.sunflower.pinpic.presentation.gallery.GalleryContent
 import com.sunflower.pinpic.presentation.gallery.GalleryUiState
+import com.sunflower.pinpic.ui.theme.PinPicTheme
 import kotlinx.coroutines.launch
 
 @RequiresApi(Build.VERSION_CODES.Q)
@@ -672,4 +674,57 @@ fun EditClusterMetadataDialog(
             }
         }
     )
+}
+
+private fun sampleClusterAndPhotos(): Pair<Cluster, List<Photo>> {
+    val loc = Location(
+        latitude = 19.0760,
+        longitude = 72.8777,
+        locationName = "Marine Drive, Mumbai"
+    )
+    val photos = (1..9).map { idx ->
+        Photo(
+            localPhotoId = idx,
+            userId = "preview-user",
+            photoName = "Sunset #$idx",
+            takenAt = "2026-12-2${idx.coerceAtMost(9)}",
+            editedAt = "2026-12-2${idx.coerceAtMost(9)}",
+            location = loc,
+            visibility = if (idx % 2 == 0) Visibility.PUBLIC else Visibility.PRIVATE,
+            photoUrl = ""
+        )
+    }
+    val cluster = Cluster(
+        localClusterId = 1,
+        location = loc,
+        photoCount = photos.size,
+        thumbnail = photos.first(),
+        photos = photos
+    )
+    return cluster to photos
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+@Preview(name = "Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Preview(name = "Dark", showBackground = true, widthDp = 412, heightDp = 915, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun SelectedClusterGallerySheetPreview() {
+    val (cluster, photos) = remember { sampleClusterAndPhotos() }
+    val isDark = (androidx.compose.ui.platform.LocalConfiguration.current.uiMode and
+        android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    PinPicTheme(darkTheme = isDark) {
+        SelectedClusterGallerySheet(
+            photos = photos,
+            cluster = cluster,
+            onClose = {},
+            onDeletePhotos = {},
+            onEditCluster = {},
+            onEditPhoto = { _, _, _, _, _, _, _ -> },
+            onUpdateVisibility = { _, _ -> },
+            onAddNewPhotos = {},
+            onAddExistingPhotos = {},
+            onLoadGalleryPhotos = { emptyList() }
+        )
+    }
 }
