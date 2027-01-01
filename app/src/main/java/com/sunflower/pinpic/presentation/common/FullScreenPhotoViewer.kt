@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.sunflower.pinpic.domain.model.Photo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -100,10 +102,13 @@ fun FullScreenPhotoViewer(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showUiElements by remember { mutableStateOf(true) }
+    var uiInteractionTick by remember { mutableIntStateOf(0) }
     var isCurrentPhotoZoomed by remember { mutableStateOf(false) }
     
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+
+    val autoHideDelayMs = 1000L
 
     // Drag to dismiss state
     val offsetY = remember { Animatable(0f) }
@@ -111,6 +116,14 @@ fun FullScreenPhotoViewer(
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentPhotoZoomed = false
+        uiInteractionTick++
+    }
+
+    LaunchedEffect(showUiElements, uiInteractionTick, showInfoDialog, showDeleteConfirmDialog) {
+        if (showUiElements && !showInfoDialog && !showDeleteConfirmDialog) {
+            delay(autoHideDelayMs)
+            showUiElements = false
+        }
     }
 
     LaunchedEffect(isCurrentPhotoZoomed) {
@@ -186,7 +199,11 @@ fun FullScreenPhotoViewer(
                     ZoomablePhoto(
                         model = model,
                         isCurrentPage = isCurrentPage,
-                        onToggleUi = { showUiElements = !showUiElements },
+                        onToggleUi = {
+                            val nextVisible = !showUiElements
+                            showUiElements = nextVisible
+                            if (nextVisible) uiInteractionTick++
+                        },
                         onZoomChanged = { zoomed ->
                             if (pagerState.currentPage == page) {
                                 isCurrentPhotoZoomed = zoomed
@@ -248,9 +265,11 @@ fun FullScreenPhotoViewer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         BottomBarAction(icon = Icons.Outlined.Share, text = "Share") {
+                            uiInteractionTick++
                             /* No-op as requested */
                         }
                         BottomBarAction(icon = Icons.Outlined.Save, text = "Save") {
+                            uiInteractionTick++
                             val currentPhoto = photos[pagerState.currentPage]
                             Toast.makeText(context, "Saving photo...", Toast.LENGTH_SHORT).show()
                             coroutineScope.launch {
@@ -268,15 +287,18 @@ fun FullScreenPhotoViewer(
                         }
                         if (onEditPhoto != null) {
                             BottomBarAction(icon = Icons.Outlined.Edit, text = "Edit") {
+                                uiInteractionTick++
                                 onEditPhoto(photos[pagerState.currentPage])
                             }
                         }
                         if (onDeletePhoto != null) {
                             BottomBarAction(icon = Icons.Outlined.Delete, text = "Delete") {
+                                uiInteractionTick++
                                 showDeleteConfirmDialog = true
                             }
                         }
                         BottomBarAction(icon = Icons.Outlined.Info, text = "Info") {
+                            uiInteractionTick++
                             showInfoDialog = true
                         }
                     }
