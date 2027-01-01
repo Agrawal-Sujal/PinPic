@@ -1,11 +1,13 @@
 package com.sunflower.pinpic.data.repository
 
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.room.withTransaction
 import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.AppDatabase
 import com.sunflower.pinpic.data.local.dao.PhotoDao
+import com.sunflower.pinpic.data.local.entity.ClusterEntity
 import com.sunflower.pinpic.data.local.entity.SyncStatus
 import com.sunflower.pinpic.data.local.entity.Visibility
 import com.sunflower.pinpic.data.mapper.toDomain
@@ -23,7 +25,9 @@ import java.util.Locale
 import java.util.TimeZone
 import javax.inject.Inject
 
-private fun currentUtcIsoTimestamp(): String {
+private const val TAG = "LocalPhotoRepository"
+
+fun currentUtcIsoTimestamp(): String {
     val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
     formatter.timeZone = TimeZone.getTimeZone("UTC")
     return formatter.format(Date())
@@ -56,10 +60,18 @@ class LocalPhotoRepository @Inject constructor(
             emptyMap()
         }
 
-        return clusters.map { entity ->
-            val thumbnailEntity = entity.thumbnailId?.let { photosMap[it] }
+        // Never return empty ghost clusters (clusters with 0 active non-deleted photos)
+        return clusters.mapNotNull { entity ->
+            val liveCount = dao.getPhotoCountForCluster(entity.localClusterId)
+            if (liveCount <= 0) return@mapNotNull null
+
+            val thumbnailEntity = entity.thumbnailId
+                ?.let { photosMap[it] }
+                ?.takeIf { !it.isDeleted && it.clusterId == entity.localClusterId }
                 ?: dao.getFirstPhotoForCluster(entity.localClusterId)
-            entity.toDomain(thumbnail = thumbnailEntity?.toDomain())
+                ?: return@mapNotNull null
+
+            entity.copy(photoCount = liveCount).toDomain(thumbnail = thumbnailEntity.toDomain())
         }
     }
 
@@ -101,14 +113,68 @@ class LocalPhotoRepository @Inject constructor(
         return ids
     }
 
+    /**
+     * Atomically creates a cluster and saves+links all photos inside one transaction,
+     * preventing ghost clusters and racing sync pushes.
+     */
+    suspend fun savePhotosWithNewCluster(
+        photos: List<Photo>,
+        location: Location
+    ): Pair<Int, List<Int>> {
+        if (photos.isEmpty()) return Pair(-1, emptyList())
+        val result = database.withTransaction {
+            val publicCount = photos.count { it.visibility == Visibility.PUBLIC }
+            val privateCount = photos.size - publicCount
+            val visibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+
+            val clusterId = dao.insertCluster(
+                ClusterEntity(
+                    location = location.toEntity(),
+                    thumbnailId = null,
+                    photoCount = photos.size,
+                    visibility = visibility,
+                    publicPhotoCount = publicCount,
+                    privatePhotoCount = privateCount,
+                    localVersion = 1L,
+                    syncStatus = SyncStatus.PENDING
+                )
+            ).toInt()
+
+            val insertedPhotoIds = photos.map { photo ->
+                dao.insertPhoto(
+                    photo.toEntity().copy(
+                        clusterId = clusterId,
+                        globalClusterId = null,
+                        clearCluster = false,
+                        localVersion = 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                ).toInt()
+            }
+
+            if (insertedPhotoIds.isNotEmpty()) {
+                val created = dao.getClusterById(clusterId)
+                if (created != null) {
+                    dao.updateCluster(created.copy(thumbnailId = insertedPhotoIds.first()))
+                }
+            }
+            Pair(clusterId, insertedPhotoIds)
+        }
+        syncScheduler.scheduleSync()
+        return result
+    }
+
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updatePhoto(photo: Photo): Boolean {
         return try {
             val updated = database.withTransaction {
                 val existing = dao.getPhotoById(photo.localPhotoId) ?: return@withTransaction false
                 val incoming = photo.toEntity()
-                val resolvedGlobalClusterId = incoming.clusterId?.let {
-                    dao.getClusterById(it)?.globalClusterId
+                val clusterChanged = incoming.clusterId != existing.clusterId
+                val resolvedGlobalClusterId = if (clusterChanged) {
+                    incoming.clusterId?.let { dao.getClusterById(it)?.globalClusterId }
+                } else {
+                    existing.globalClusterId
                 }
                 val clearCluster = if (incoming.clusterId == null && existing.clusterId != null) {
                     true
@@ -138,11 +204,16 @@ class LocalPhotoRepository @Inject constructor(
                         syncStatus = SyncStatus.PENDING
                     )
                 )
+                if (clusterChanged) {
+                    val affected = listOfNotNull(existing.clusterId, incoming.clusterId).distinct()
+                    cleanupOrRecalculateClustersLocked(affected)
+                }
                 true
             }
             if (updated) syncScheduler.scheduleSync()
             updated
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "updatePhoto failed for localPhotoId=${photo.localPhotoId}", e)
             false
         }
     }
@@ -157,29 +228,13 @@ class LocalPhotoRepository @Inject constructor(
                 dao.updatePhotosVisibility(photoIds, visibility, now)
 
                 val affectedClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
-                for (clusterId in affectedClusterIds) {
-                    val cluster = dao.getClusterById(clusterId) ?: continue
-                    val publicCount =
-                        dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
-                    val privateCount =
-                        dao.getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
-                    val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
-                    dao.updateCluster(
-                        cluster.copy(
-                            visibility = newVisibility,
-                            publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount,
-                            photoCount = publicCount + privateCount,
-                            localVersion = cluster.localVersion + 1L,
-                            syncStatus = SyncStatus.PENDING
-                        )
-                    )
-                }
+                cleanupOrRecalculateClustersLocked(affectedClusterIds)
             }
 
             syncScheduler.scheduleSync()
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "updatePhotosVisibility failed", e)
             false
         }
     }
@@ -199,19 +254,58 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun updateCluster(cluster: Cluster): Boolean {
         return try {
-            val existing = dao.getClusterById(cluster.localClusterId) ?: return false
-            val incoming = cluster.toEntity()
-            dao.updateCluster(
-                incoming.copy(
-                    globalClusterId = incoming.globalClusterId ?: existing.globalClusterId,
-                    revision = existing.revision,
-                    localVersion = existing.localVersion + 1L,
-                    syncStatus = SyncStatus.PENDING
+            val updated = database.withTransaction {
+                val existing = dao.getClusterById(cluster.localClusterId) ?: return@withTransaction false
+                if (existing.isDeleted) return@withTransaction false
+                val incoming = cluster.toEntity()
+                val validThumbId = incoming.thumbnailId?.takeIf { thumbId ->
+                    val thumb = dao.getPhotoById(thumbId)
+                    thumb != null && !thumb.isDeleted && thumb.clusterId == existing.localClusterId
+                } ?: existing.thumbnailId
+                dao.updateCluster(
+                    existing.copy(
+                        globalClusterId = incoming.globalClusterId ?: existing.globalClusterId,
+                        location = incoming.location ?: existing.location,
+                        thumbnailId = validThumbId,
+                        photoCount = if (incoming.photoCount > 0) incoming.photoCount else existing.photoCount,
+                        publicPhotoCount = if (incoming.photoCount > 0) incoming.publicPhotoCount else existing.publicPhotoCount,
+                        privatePhotoCount = if (incoming.photoCount > 0) incoming.privatePhotoCount else existing.privatePhotoCount,
+                        visibility = if (incoming.photoCount > 0) incoming.visibility else existing.visibility,
+                        revision = existing.revision,
+                        localVersion = existing.localVersion + 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
                 )
-            )
-            syncScheduler.scheduleSync()
-            true
-        } catch (_: Exception) {
+                true
+            }
+            if (updated) syncScheduler.scheduleSync()
+            updated
+        } catch (e: Exception) {
+            Log.e(TAG, "updateCluster failed for localClusterId=${cluster.localClusterId}", e)
+            false
+        }
+    }
+
+    suspend fun updateClusterThumbnail(clusterId: Int, thumbnailPhotoId: Int): Boolean {
+        return try {
+            val updated = database.withTransaction {
+                val existing = dao.getClusterById(clusterId) ?: return@withTransaction false
+                if (existing.isDeleted) return@withTransaction false
+                val thumb = dao.getPhotoById(thumbnailPhotoId) ?: return@withTransaction false
+                if (thumb.isDeleted || thumb.clusterId != clusterId) return@withTransaction false
+                dao.updateCluster(
+                    existing.copy(
+                        thumbnailId = thumbnailPhotoId,
+                        localVersion = existing.localVersion + 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                )
+                true
+            }
+            if (updated) syncScheduler.scheduleSync()
+            updated
+        } catch (e: Exception) {
+            Log.e(TAG, "updateClusterThumbnail failed for clusterId=$clusterId", e)
             false
         }
     }
@@ -222,7 +316,8 @@ class LocalPhotoRepository @Inject constructor(
             dao.deletePhotosAndCleanupClusters(photos.map { it.toEntity() })
             syncScheduler.scheduleSync()
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "deletePhotos failed", e)
             false
         }
     }
@@ -230,37 +325,61 @@ class LocalPhotoRepository @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     override suspend fun addPhotosInCluster(photos: List<Photo>, cluster: Cluster): Boolean {
         return try {
-            database.withTransaction {
+            val updated = database.withTransaction {
                 val clusterId = cluster.localClusterId
-                val targetCluster = dao.getClusterById(clusterId)
+                val targetCluster = dao.getClusterById(clusterId) ?: return@withTransaction false
+                if (targetCluster.isDeleted) return@withTransaction false
                 val photoIds = photos.map { it.localPhotoId }
                 val previousClusterIds = dao.getClusterIdsForPhotoIds(photoIds).distinct()
-                dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster?.globalClusterId)
+                dao.updateClusterIdForPhotos(photoIds, clusterId, targetCluster.globalClusterId)
 
                 val affectedClusterIds = (previousClusterIds + clusterId).distinct()
-                for (affectedId in affectedClusterIds) {
-                    val affectedCluster = dao.getClusterById(affectedId) ?: continue
-                    val publicCount =
-                        dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PUBLIC)
-                    val privateCount =
-                        dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PRIVATE)
-                    val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
-                    dao.updateCluster(
-                        affectedCluster.copy(
-                            visibility = newVisibility,
-                            publicPhotoCount = publicCount,
-                            privatePhotoCount = privateCount,
-                            photoCount = publicCount + privateCount,
-                            localVersion = affectedCluster.localVersion + 1L,
-                            syncStatus = SyncStatus.PENDING
-                        )
-                    )
-                }
+                cleanupOrRecalculateClustersLocked(affectedClusterIds)
+                true
             }
-            syncScheduler.scheduleSync()
-            true
-        } catch (_: Exception) {
+            if (updated) syncScheduler.scheduleSync()
+            updated
+        } catch (e: Exception) {
+            Log.e(TAG, "addPhotosInCluster failed", e)
             false
+        }
+    }
+
+    private suspend fun cleanupOrRecalculateClustersLocked(clusterIds: List<Int>) {
+        for (affectedId in clusterIds.distinct()) {
+            val affectedCluster = dao.getClusterById(affectedId) ?: continue
+            if (affectedCluster.isDeleted) continue
+            val remainingCount = dao.getPhotoCountForCluster(affectedId)
+            if (remainingCount == 0) {
+                if (affectedCluster.globalClusterId != null) {
+                    dao.softDeleteClusters(listOf(affectedId))
+                } else {
+                    dao.purgeClusterById(affectedId)
+                }
+            } else {
+                val publicCount = dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PUBLIC)
+                val privateCount = dao.getPhotoCountForClusterAndVisibility(affectedId, Visibility.PRIVATE)
+                val newVisibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+                val thumbValid = affectedCluster.thumbnailId?.let { thumbId ->
+                    dao.getPhotoById(thumbId)?.let { !it.isDeleted && it.clusterId == affectedId }
+                } ?: false
+                val newThumbId = if (thumbValid) {
+                    affectedCluster.thumbnailId
+                } else {
+                    dao.getFirstPhotoForCluster(affectedId)?.localPhotoId
+                }
+                dao.updateCluster(
+                    affectedCluster.copy(
+                        visibility = newVisibility,
+                        publicPhotoCount = publicCount,
+                        privatePhotoCount = privateCount,
+                        photoCount = remainingCount,
+                        thumbnailId = newThumbId,
+                        localVersion = affectedCluster.localVersion + 1L,
+                        syncStatus = SyncStatus.PENDING
+                    )
+                )
+            }
         }
     }
 
@@ -276,117 +395,141 @@ class LocalPhotoRepository @Inject constructor(
     ): Boolean {
         return try {
             val now = currentUtcIsoTimestamp()
-            val existing = dao.getPhotoById(photo.localPhotoId) ?: return false
+            val updated = database.withTransaction {
+                val existing = dao.getPhotoById(photo.localPhotoId) ?: return@withTransaction false
+                if (existing.isDeleted) return@withTransaction false
 
-            // Track location edit / reset
-            val finalLocation: com.sunflower.pinpic.data.local.entity.Location?
-            val isLocationEdited: Boolean
-            val origLat: Double?
-            val origLng: Double?
-            val origLocName: String?
+                // Track location edit / reset
+                val finalLocation: com.sunflower.pinpic.data.local.entity.Location?
+                val isLocationEdited: Boolean
+                val origLat: Double?
+                val origLng: Double?
+                val origLocName: String?
 
-            if (resetLocation) {
-                isLocationEdited = false
-                if (existing.originalLatitude != null && existing.originalLongitude != null) {
-                    finalLocation = com.sunflower.pinpic.data.local.entity.Location(
-                        latitude = existing.originalLatitude,
-                        longitude = existing.originalLongitude,
-                        locationName = existing.originalLocationName ?: "Unknown Location",
-                        isEdited = false
-                    )
+                if (resetLocation) {
+                    isLocationEdited = false
+                    if (existing.originalLatitude != null && existing.originalLongitude != null) {
+                        finalLocation = com.sunflower.pinpic.data.local.entity.Location(
+                            latitude = existing.originalLatitude,
+                            longitude = existing.originalLongitude,
+                            locationName = existing.originalLocationName ?: "Unknown Location",
+                            isEdited = false
+                        )
+                    } else {
+                        finalLocation = null
+                    }
+                    origLat = null
+                    origLng = null
+                    origLocName = null
                 } else {
-                    finalLocation = null
+                    val locChanged = newLocation?.latitude != existing.location?.latitude ||
+                        newLocation?.longitude != existing.location?.longitude ||
+                        newLocation?.locationName != existing.location?.locationName
+                    if (locChanged) {
+                        isLocationEdited = true
+                        origLat = if (existing.isLocationEdited) existing.originalLatitude else existing.location?.latitude
+                        origLng = if (existing.isLocationEdited) existing.originalLongitude else existing.location?.longitude
+                        origLocName = if (existing.isLocationEdited) existing.originalLocationName else existing.location?.locationName
+                        finalLocation = newLocation?.toEntity()?.copy(isEdited = true)
+                    } else {
+                        isLocationEdited = existing.isLocationEdited
+                        origLat = existing.originalLatitude
+                        origLng = existing.originalLongitude
+                        origLocName = existing.originalLocationName
+                        finalLocation = existing.location
+                    }
                 }
-                origLat = null
-                origLng = null
-                origLocName = null
-            } else {
-                val locChanged = newLocation?.latitude != existing.location?.latitude ||
-                    newLocation?.longitude != existing.location?.longitude ||
-                    newLocation?.locationName != existing.location?.locationName
-                if (locChanged) {
-                    isLocationEdited = true
-                    origLat = if (existing.isLocationEdited) existing.originalLatitude else existing.location?.latitude
-                    origLng = if (existing.isLocationEdited) existing.originalLongitude else existing.location?.longitude
-                    origLocName = if (existing.isLocationEdited) existing.originalLocationName else existing.location?.locationName
-                    finalLocation = newLocation?.toEntity()?.copy(isEdited = true)
+
+                // Track date edit / reset
+                val finalTakenAt: String
+                val isDateEdited: Boolean
+                val origTakenAt: String?
+
+                if (resetDate) {
+                    isDateEdited = false
+                    finalTakenAt = existing.originalTakenAt ?: existing.takenAt
+                    origTakenAt = null
                 } else {
-                    isLocationEdited = existing.isLocationEdited
-                    origLat = existing.originalLatitude
-                    origLng = existing.originalLongitude
-                    origLocName = existing.originalLocationName
-                    finalLocation = existing.location
+                    val dateChanged = newTakenAt != existing.takenAt
+                    if (dateChanged) {
+                        isDateEdited = true
+                        origTakenAt = if (existing.isDateEdited) existing.originalTakenAt else existing.takenAt
+                        finalTakenAt = newTakenAt
+                    } else {
+                        isDateEdited = existing.isDateEdited
+                        origTakenAt = existing.originalTakenAt
+                        finalTakenAt = existing.takenAt
+                    }
                 }
-            }
 
-            // Track date edit / reset
-            val finalTakenAt: String
-            val isDateEdited: Boolean
-            val origTakenAt: String?
+                val oldClusterId = existing.clusterId
+                val updatedClusterId: Int?
+                val updatedGlobalClusterId: Long?
+                val clearLocation: Boolean
+                val clearCluster: Boolean
 
-            if (resetDate) {
-                isDateEdited = false
-                finalTakenAt = existing.originalTakenAt ?: existing.takenAt
-                origTakenAt = null
-            } else {
-                val dateChanged = newTakenAt != existing.takenAt
-                if (dateChanged) {
-                    isDateEdited = true
-                    origTakenAt = if (existing.isDateEdited) existing.originalTakenAt else existing.takenAt
-                    finalTakenAt = newTakenAt
+                if (finalLocation == null) {
+                    // Location cleared: unlink from old cluster and clean it up
+                    updatedClusterId = null
+                    updatedGlobalClusterId = null
+                    clearLocation = true
+                    clearCluster = oldClusterId != null || existing.clearCluster
+                } else if (oldClusterId == null) {
+                    // Location added to an unclustered photo: create a new cluster
+                    val newClusterVis = newVisibility
+                    updatedClusterId = dao.insertCluster(
+                        ClusterEntity(
+                            location = finalLocation,
+                            thumbnailId = existing.localPhotoId,
+                            photoCount = 1,
+                            visibility = newClusterVis,
+                            publicPhotoCount = if (newClusterVis == Visibility.PUBLIC) 1 else 0,
+                            privatePhotoCount = if (newClusterVis == Visibility.PRIVATE) 1 else 0,
+                            localVersion = 1L,
+                            syncStatus = SyncStatus.PENDING
+                        )
+                    ).toInt()
+                    updatedGlobalClusterId = null
+                    clearLocation = false
+                    clearCluster = false
                 } else {
-                    isDateEdited = existing.isDateEdited
-                    origTakenAt = existing.originalTakenAt
-                    finalTakenAt = existing.takenAt
+                    updatedClusterId = oldClusterId
+                    updatedGlobalClusterId = existing.globalClusterId
+                    clearLocation = false
+                    clearCluster = false
                 }
-            }
 
-            val updatedClusterId = existing.clusterId
-            val clearLocation = if (finalLocation == null && (isLocationEdited || resetLocation)) {
-                true
-            } else if (finalLocation != null) {
-                false
-            } else {
-                existing.clearLocation
-            }
-            val clearCluster = if (updatedClusterId == null && existing.clusterId != null) {
-                true
-            } else if (updatedClusterId != null) {
-                false
-            } else {
-                existing.clearCluster
-            }
-
-            val updatedPhoto = existing.copy(
-                photoName = newName.trim().ifBlank { existing.photoName },
-                visibility = newVisibility,
-                location = finalLocation,
-                takenAt = finalTakenAt,
-                editedAt = now,
-                isLocationEdited = isLocationEdited,
-                isDateEdited = isDateEdited,
-                originalLatitude = origLat,
-                originalLongitude = origLng,
-                originalLocationName = origLocName,
-                originalTakenAt = origTakenAt,
-                clearLocation = clearLocation,
-                clearCluster = clearCluster,
-                clusterId = updatedClusterId,
-                localVersion = existing.localVersion + 1L,
-                syncStatus = SyncStatus.PENDING
-            )
-
-            database.withTransaction {
+                val updatedPhoto = existing.copy(
+                    photoName = newName.trim().ifBlank { existing.photoName },
+                    visibility = newVisibility,
+                    location = finalLocation,
+                    takenAt = finalTakenAt,
+                    editedAt = now,
+                    isLocationEdited = isLocationEdited,
+                    isDateEdited = isDateEdited,
+                    originalLatitude = origLat,
+                    originalLongitude = origLng,
+                    originalLocationName = origLocName,
+                    originalTakenAt = origTakenAt,
+                    clearLocation = clearLocation,
+                    clearCluster = clearCluster,
+                    clusterId = updatedClusterId,
+                    globalClusterId = updatedGlobalClusterId,
+                    localVersion = existing.localVersion + 1L,
+                    syncStatus = SyncStatus.PENDING
+                )
                 dao.updatePhoto(updatedPhoto)
 
-                // Refresh cluster counts / visibility and location if attached to a cluster
-                if (updatedClusterId != null) {
+                // Clean up old cluster if unlinked, and update location for single-photo cluster
+                if (oldClusterId != null && oldClusterId != updatedClusterId) {
+                    cleanupOrRecalculateClustersLocked(listOf(oldClusterId))
+                } else if (updatedClusterId != null) {
                     val cluster = dao.getClusterById(updatedClusterId)
-                    if (cluster != null) {
+                    if (cluster != null && !cluster.isDeleted) {
+                        val clusterPhotos = dao.getPhotosByClusterIds(listOf(updatedClusterId))
                         val publicCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PUBLIC)
                         val privateCount = dao.getPhotoCountForClusterAndVisibility(updatedClusterId, Visibility.PRIVATE)
                         val newClusterVis = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
-                        val clusterPhotos = dao.getPhotosByClusterIds(listOf(updatedClusterId))
                         val newClusterLocation = if (clusterPhotos.size == 1 && finalLocation != null) {
                             finalLocation
                         } else {
@@ -405,11 +548,13 @@ class LocalPhotoRepository @Inject constructor(
                         )
                     }
                 }
+                true
             }
 
-            syncScheduler.scheduleSync()
-            true
-        } catch (_: Exception) {
+            if (updated) syncScheduler.scheduleSync()
+            updated
+        } catch (e: Exception) {
+            Log.e(TAG, "editPhotoDetails failed for localPhotoId=${photo.localPhotoId}", e)
             false
         }
     }

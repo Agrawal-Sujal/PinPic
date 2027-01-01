@@ -179,7 +179,7 @@ fun MapScreen(
     )
 
     val bottomSheetUiState = remember(bottomSheetPhotos, expandedDates, expandedLocations) {
-        val byDate = bottomSheetPhotos.groupBy { it.takenAt ?: "Unknown Date" }
+        val byDate = bottomSheetPhotos.groupBy { it.takenAt }
         val byLoc = bottomSheetPhotos.groupBy { it.location?.locationName ?: "Unknown Location" }
         GalleryUiState(
             photosGroupedByDate = byDate,
@@ -216,8 +216,17 @@ fun MapScreen(
     }
 
     LaunchedEffect(uiState.visibleNodes) {
-        val newIds = uiState.visibleNodes.map { it.id }.toSet()
-        renderedNodes = renderedNodes.filter { it.id in newIds }
+        val newById = uiState.visibleNodes.associateBy { it.id }
+        // Keep unchanged nodes, replace any node whose content changed
+        renderedNodes = renderedNodes.mapNotNull { existing ->
+            val updated = newById[existing.id] ?: return@mapNotNull null
+            if (existing.lat == updated.lat &&
+                existing.lon == updated.lon &&
+                existing.count == updated.count &&
+                existing.thumbnailUrl == updated.thumbnailUrl &&
+                existing.pointId == updated.pointId
+            ) existing else updated
+        }
 
         val alreadyRenderedIds = renderedNodes.map { it.id }.toSet()
         val toAdd = uiState.visibleNodes.filter { it.id !in alreadyRenderedIds }
@@ -366,8 +375,9 @@ fun MapScreen(
                                 if (expandedLocations.contains(loc)) expandedLocations - loc else expandedLocations + loc
                         },
                         onDeletePhotos = { photos ->
+                            val deletedIds = photos.map { it.localPhotoId }.toSet()
                             viewModel.deletePhotos(photos)
-                            bottomSheetPhotos = bottomSheetPhotos.filter { it !in photos }
+                            bottomSheetPhotos = bottomSheetPhotos.filter { it.localPhotoId !in deletedIds }
                             if (bottomSheetPhotos.isEmpty()) {
                                 showGallerySheet = false
                             }
@@ -459,7 +469,7 @@ fun MapScreen(
                 }
             ) {
                 renderedNodes.forEach { node ->
-                    key(node.id) {
+                    key(node.id, node.lat, node.lon) {
                         if (node.isCluster) {
                             Marker(
                                 state = rememberMarkerState(position = LatLng(node.lat, node.lon)),
@@ -471,10 +481,8 @@ fun MapScreen(
                                         val photos = viewModel.getPhotosForNode(node.id)
                                         if (photos.isNotEmpty()) {
                                             selectedClusterPhotos = photos
-                                            selectedCluster =
-                                                com.sunflower.pinpic.domain.model.Cluster(
-                                                    localClusterId = node.id.toInt()
-                                                )
+                                            // Never fabricate Cluster(localClusterId = node.id.toInt()) for merged nodes
+                                            selectedCluster = null
                                             isClusterClick = true
                                         }
                                     }
@@ -742,6 +750,7 @@ fun MapScreen(
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = {
                 selectedClusterPhotos = null
+                selectedCluster = null
                 isClusterClick = false
             },
             sheetState = sheetState,
@@ -763,16 +772,27 @@ fun MapScreen(
                         }
                     }
                 },
-                onEditCluster = { updatedCluster ->
-                    viewModel.updateCluster(updatedCluster)
-                    selectedCluster = updatedCluster
-                },
+                onEditCluster = if (!isClusterClick && selectedCluster != null) {
+                    { updatedCluster ->
+                        viewModel.updateCluster(updatedCluster)
+                        selectedCluster = updatedCluster
+                    }
+                } else null,
                 onDeletePhotos = { photos ->
+                    val deletedIds = photos.map { it.localPhotoId }.toSet()
                     viewModel.deletePhotos(photos)
-                    selectedClusterPhotos = selectedClusterPhotos?.filter { it !in photos }
-                    if (selectedClusterPhotos.isNullOrEmpty()) {
+                    val remaining = selectedClusterPhotos?.filter { it.localPhotoId !in deletedIds }.orEmpty()
+                    if (remaining.isEmpty()) {
                         selectedClusterPhotos = null
                         selectedCluster = null
+                        isClusterClick = false
+                    } else {
+                        selectedClusterPhotos = remaining
+                        selectedCluster = selectedCluster?.let { current ->
+                            val newThumb = current.thumbnail?.takeIf { it.localPhotoId !in deletedIds }
+                                ?: remaining.firstOrNull()
+                            current.copy(thumbnail = newThumb, photoCount = remaining.size)
+                        }
                     }
                 }
             )

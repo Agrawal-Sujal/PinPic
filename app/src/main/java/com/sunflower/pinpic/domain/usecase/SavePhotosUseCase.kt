@@ -1,38 +1,31 @@
 package com.sunflower.pinpic.domain.usecase
 
-import com.sunflower.pinpic.domain.model.Photo
-import com.sunflower.pinpic.domain.repository.PhotoRepository
 import com.sunflower.pinpic.common.Result
-import com.sunflower.pinpic.domain.model.Cluster
+import com.sunflower.pinpic.data.repository.LocalPhotoRepository
 import com.sunflower.pinpic.domain.model.Location
+import com.sunflower.pinpic.domain.model.Photo
 import javax.inject.Inject
 
 class SavePhotosUseCase @Inject constructor(
-    private val repository: PhotoRepository
+    private val localPhotoRepository: LocalPhotoRepository
 ) {
-    suspend operator fun invoke(photos: List<Photo>,latitude: Double,longitude: Double): Result<Unit> {
+    suspend operator fun invoke(photos: List<Photo>, latitude: Double, longitude: Double): Result<Unit> {
+        if (photos.isEmpty()) return Result.Success(Unit)
         val cityName = "Unknown Location"
+        val clusterLocation = Location(latitude, longitude, cityName)
 
         val updatedPhotos = photos.map { photo ->
             if (photo.location?.locationName == null) {
-                photo.copy(location = photo.location?.copy(locationName = cityName) ?: Location(latitude, longitude, cityName))
+                photo.copy(location = photo.location?.copy(locationName = cityName) ?: clusterLocation)
             } else {
                 photo
             }
         }
 
-        val emptyCluster = Cluster(
-            location = Location(latitude, longitude, cityName)
+        localPhotoRepository.savePhotosWithNewCluster(
+            photos = updatedPhotos,
+            location = clusterLocation
         )
-        val clusterId = repository.saveCluster(emptyCluster)
-        val updatedCluster = emptyCluster.copy(
-            localClusterId = clusterId,
-            photoCount = updatedPhotos.size,
-            thumbnail = updatedPhotos.firstOrNull(),
-            photos = updatedPhotos
-        )
-        repository.updateCluster(updatedCluster)
-        repository.addPhotosInCluster(updatedPhotos, updatedCluster)
         return Result.Success(Unit)
     }
 }

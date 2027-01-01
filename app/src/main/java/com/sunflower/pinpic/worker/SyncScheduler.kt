@@ -46,7 +46,7 @@ class SyncScheduler @Inject constructor(
 
         workManager.enqueueUniqueWork(
             SyncWorker.UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             syncRequest
         )
     }

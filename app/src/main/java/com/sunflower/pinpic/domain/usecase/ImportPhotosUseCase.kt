@@ -6,11 +6,11 @@ import android.os.Environment
 import android.util.Log
 import com.sunflower.pinpic.common.ImageUtils
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
+import com.sunflower.pinpic.data.repository.LocalPhotoRepository
+import com.sunflower.pinpic.data.repository.currentUtcIsoTimestamp
 import com.sunflower.pinpic.domain.map.MapClusteringSystem
-import com.sunflower.pinpic.domain.model.Cluster
 import com.sunflower.pinpic.domain.model.Location
 import com.sunflower.pinpic.domain.model.Photo
-import com.sunflower.pinpic.domain.repository.PhotoRepository
 import com.sunflower.pinpic.presentation.readImageInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -18,14 +18,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import javax.inject.Inject
 
 
 class ImportPhotosUseCase @Inject constructor(
-    private val photoRepository: PhotoRepository,
+    private val localPhotoRepository: LocalPhotoRepository,
     private val dataStoreManager: DataStoreManager,
     @ApplicationContext private val context: Context,
     private val mapClusteringSystem: MapClusteringSystem
@@ -41,7 +38,6 @@ class ImportPhotosUseCase @Inject constructor(
         val picturesDir = (context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir).apply {
             mkdirs()
         }
-        val defaultDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
         uris.forEachIndexed { index, uri ->
             try {
@@ -86,7 +82,7 @@ class ImportPhotosUseCase @Inject constructor(
                     null
                 }
 
-                val currentDateStr = defaultDateFormatter.format(Date())
+                val currentDateStr = currentUtcIsoTimestamp()
                 val photo = Photo(
                     userId = userId,
                     photoName = info.name.takeIf { it.isNotBlank() && it != "Unknown" } ?: fileName,
@@ -98,18 +94,14 @@ class ImportPhotosUseCase @Inject constructor(
                     lowerResolutionPhotoUrl = variants?.thumbnailPath
                 )
 
-                // 4. Store in repository
-                val photoId = photoRepository.savePhoto(photo)
+                // 4. Atomically persist photo (and cluster if geo-tagged) in one transaction
                 if (location != null) {
-                    val savedPhoto = photo.copy(localPhotoId = photoId)
-                    val cluster = Cluster(
-                        location = location,
-                        photoCount = 1,
-                        thumbnail = savedPhoto,
-                        photos = listOf(savedPhoto)
+                    localPhotoRepository.savePhotosWithNewCluster(
+                        photos = listOf(photo),
+                        location = location
                     )
-                    val clusterId = photoRepository.saveCluster(cluster)
-                    photoRepository.addPhotosInCluster(listOf(savedPhoto), cluster.copy(localClusterId = clusterId))
+                } else {
+                    localPhotoRepository.savePhoto(photo)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

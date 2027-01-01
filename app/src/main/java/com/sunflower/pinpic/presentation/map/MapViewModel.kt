@@ -28,6 +28,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -41,6 +42,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -52,7 +54,6 @@ data class MapUiState(
     val isLoading: Boolean = true,
     val visibleNodes: List<ClusterNode> = emptyList(),
     val errorMessage: String? = null,
-    var newNodes: Int = 0,
     val isGeneratingDummies: Boolean = false,
     val clusterRadius: Int = MapClusteringSystem.DEFAULT_CLUSTER_RADIUS
 )
@@ -85,10 +86,11 @@ class MapViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            camera
-                .filterNotNull()
+            combine(
+                camera.filterNotNull(),
+                mapClusteringSystem.indexVersion
+            ) { state, _ -> state }
                 .debounce(10.milliseconds)
-                .distinctUntilChanged()
                 .mapLatest { state -> withContext(Dispatchers.Default) { queryForLocked(state) } }
                 .collect { newNodes ->
                     _uiState.update { it.copy(visibleNodes = newNodes) }
@@ -166,7 +168,15 @@ class MapViewModel @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.O)
     fun updateCluster(cluster: Cluster) {
         viewModelScope.launch {
-            localPhotoRepository.updateCluster(cluster)
+            val thumbId = cluster.thumbnail?.localPhotoId?.takeIf { it > 0 }
+            val updated = if (thumbId != null) {
+                localPhotoRepository.updateClusterThumbnail(cluster.localClusterId, thumbId)
+            } else {
+                localPhotoRepository.updateCluster(cluster)
+            }
+            if (updated) {
+                mapClusteringSystem.rebuild()
+            }
         }
     }
 
@@ -176,7 +186,7 @@ class MapViewModel @Inject constructor(
             localPhotoRepository.deletePhotos(photos)
             mapClusteringSystem.rebuild()
             camera.value?.let { state ->
-                val newNodes = queryForLocked(state)
+                val newNodes = withContext(Dispatchers.Default) { queryForLocked(state) }
                 _uiState.update { it.copy(visibleNodes = newNodes) }
             }
         }
@@ -191,36 +201,46 @@ class MapViewModel @Inject constructor(
         timeStr: String?
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            if (uris.isEmpty()) return@launch
             val resolver = context.contentResolver
-            val defaultTimeFormatter = SimpleDateFormat("HH:mm:ss", Locale.US)
-            val defaultDateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val filePrefixFormatter = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS", Locale.US)
-            val now = Date()
+            val utcIsoFormatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
 
-            val finalDateStr = dateStr ?: defaultDateFormatter.format(now)
-            val finalTimeStr = timeStr ?: defaultTimeFormatter.format(now)
-            val finalTakenAt = "$finalDateStr $finalTimeStr"
-
-            // 1. Create a cluster first
-            val emptyCluster = Cluster(
-                location = Location(
-                    latitude = latLng.latitude,
-                    longitude = latLng.longitude,
-                    locationName = "Imported Cluster"
-                )
-            )
-            val clusterId = localPhotoRepository.saveCluster(emptyCluster)
+            // Convert user-selected local date/time into sortable UTC ISO-8601
+            val finalTakenAt = try {
+                if (!dateStr.isNullOrBlank()) {
+                    val combined = if (!timeStr.isNullOrBlank()) "$dateStr $timeStr" else "$dateStr 12:00 PM"
+                    val parsed = listOf(
+                        SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.US),
+                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US),
+                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US),
+                        SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                    ).firstNotNullOfOrNull { fmt ->
+                        runCatching { fmt.parse(combined) ?: fmt.parse(dateStr) }.getOrNull()
+                    }
+                    utcIsoFormatter.format(parsed ?: Date())
+                } else {
+                    utcIsoFormatter.format(Date())
+                }
+            } catch (_: Exception) {
+                utcIsoFormatter.format(Date())
+            }
 
             val savedPhotos = mutableListOf<Photo>()
-            var sumLat = 0.0
-            var sumLng = 0.0
-
             val userId = dataStoreManager.userIdFlow.first()
             val picturesDir = (context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir).apply {
                 mkdirs()
             }
+            val location = Location(
+                latitude = latLng.latitude,
+                longitude = latLng.longitude,
+                locationName = "Unknown Location",
+                isEdited = false
+            )
 
-            // 2. Iterate through URIs and add photos
+            // Copy files and generate variants BEFORE inserting anything into DB (prevents ghost clusters)
             uris.forEachIndexed { index, uri ->
                 try {
                     val fileName = "PinPic-Import-${filePrefixFormatter.format(Date())}-$index.jpg"
@@ -243,30 +263,18 @@ class MapViewModel @Inject constructor(
                         null
                     }
 
-                    val location = Location(
-                        latitude = latLng.latitude,
-                        longitude = latLng.longitude,
-                        locationName = "Unknown Location",
-                        isEdited = false
+                    savedPhotos.add(
+                        Photo(
+                            userId = userId ?: "unknown",
+                            photoName = fileName,
+                            takenAt = finalTakenAt,
+                            editedAt = utcIsoFormatter.format(Date()),
+                            location = location,
+                            photoUrl = destFile.absolutePath,
+                            previewPhotoUrl = variants?.previewPath,
+                            lowerResolutionPhotoUrl = variants?.thumbnailPath
+                        )
                     )
-
-                    val photo = Photo(
-                        userId = userId ?: "unknown",
-                        photoName = fileName,
-                        takenAt = finalTakenAt,
-                        editedAt = finalTakenAt,
-                        location = location,
-                        photoUrl = destFile.absolutePath,
-                        previewPhotoUrl = variants?.previewPath,
-                        lowerResolutionPhotoUrl = variants?.thumbnailPath
-                    )
-
-                    val photoId = localPhotoRepository.savePhoto(photo)
-                    val savedPhoto = photo.copy(localPhotoId = photoId)
-                    savedPhotos.add(savedPhoto)
-
-                    sumLat += latLng.latitude
-                    sumLng += latLng.longitude
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -274,31 +282,13 @@ class MapViewModel @Inject constructor(
                 }
             }
 
-            // 3. Update the cluster to include all photos and average lat/lng
+            // Atomically create cluster + insert/link all photos + trigger sync once
             if (savedPhotos.isNotEmpty()) {
-                val avgLat = sumLat / savedPhotos.size
-                val avgLng = sumLng / savedPhotos.size
-
-                val updatedCluster = emptyCluster.copy(
-                    localClusterId = clusterId,
-                    location = Location(
-                        latitude = avgLat,
-                        longitude = avgLng,
-                        locationName = "Imported Cluster"
-                    ),
+                localPhotoRepository.savePhotosWithNewCluster(
                     photos = savedPhotos,
-                    thumbnail = savedPhotos.first(),
-                    photoCount = savedPhotos.size
+                    location = location
                 )
-
-                localPhotoRepository.updateCluster(updatedCluster)
-                localPhotoRepository.addPhotosInCluster(savedPhotos, updatedCluster)
-                mapClusteringSystem.addClusters(listOf(updatedCluster))
-
-                camera.value?.let { state ->
-                    val newNodes = queryForLocked(state)
-                    _uiState.update { it.copy(visibleNodes = newNodes) }
-                }
+                mapClusteringSystem.rebuild()
             }
         }
     }

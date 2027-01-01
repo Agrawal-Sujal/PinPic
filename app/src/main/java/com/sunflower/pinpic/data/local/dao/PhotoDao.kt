@@ -121,13 +121,16 @@ interface PhotoDao {
     @Query("UPDATE photos SET globalClusterId = :globalClusterId WHERE clusterId = :localClusterId")
     suspend fun propagateGlobalClusterIdToPhotos(localClusterId: Int, globalClusterId: Long)
 
-    @Query("UPDATE photos SET clusterId = :localClusterId WHERE globalClusterId = :globalClusterId")
+    @Query("UPDATE photos SET clusterId = :localClusterId WHERE globalClusterId = :globalClusterId AND isDeleted = 0 AND clearCluster = 0")
     suspend fun linkPhotosToLocalCluster(globalClusterId: Long, localClusterId: Int)
 
     @Query("UPDATE photos SET clusterId = NULL, globalClusterId = NULL WHERE clusterId = :localClusterId AND syncStatus != 'PENDING'")
     suspend fun unlinkPhotosFromCluster(localClusterId: Int)
 
-    @Query("UPDATE photos SET isDeleted = 1, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
+    @Query("UPDATE photos SET clusterId = NULL, globalClusterId = NULL WHERE clusterId = :localClusterId")
+    suspend fun unlinkAllPhotosFromCluster(localClusterId: Int)
+
+    @Query("UPDATE photos SET isDeleted = 1, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds) AND isDeleted = 0")
     suspend fun softDeletePhotos(photoIds: List<Int>): Int
 
     @Query("UPDATE photos SET globalPhotoId = :globalPhotoId WHERE localPhotoId = :localPhotoId")
@@ -147,7 +150,7 @@ interface PhotoDao {
         thumbnailPhotoUrl: String?
     )
 
-    @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
+    @Query("UPDATE photos SET visibility = :visibility, editedAt = :editedAt, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds) AND isDeleted = 0")
     suspend fun updatePhotosVisibility(photoIds: List<Int>, visibility: Visibility, editedAt: String)
 
     @Query("SELECT * FROM photos WHERE clusterId = :clusterId AND isDeleted = 0 LIMIT 1")
@@ -186,7 +189,7 @@ interface PhotoDao {
     @Query("UPDATE photos SET clusterId = :clusterId, globalClusterId = :globalClusterId, clearCluster = 0, localVersion = localVersion + 1, syncStatus = 'PENDING' WHERE localPhotoId IN (:photoIds)")
     suspend fun updateClusterIdForPhotos(photoIds: List<Int>, clusterId: Int?, globalClusterId: Long?)
 
-    @Query("SELECT DISTINCT clusterId FROM photos WHERE localPhotoId IN (:photoIds) AND clusterId IS NOT NULL")
+    @Query("SELECT DISTINCT clusterId FROM photos WHERE localPhotoId IN (:photoIds) AND clusterId IS NOT NULL AND isDeleted = 0")
     suspend fun getClusterIdsForPhotoIds(photoIds: List<Int>): List<Int>
 
     @Query("SELECT COUNT(*) FROM photos WHERE clusterId = :clusterId AND isDeleted = 0")
@@ -194,6 +197,49 @@ interface PhotoDao {
 
     @Query("SELECT COUNT(*) FROM photos WHERE clusterId = :clusterId AND visibility = :visibility AND isDeleted = 0")
     suspend fun getPhotoCountForClusterAndVisibility(clusterId: Int, visibility: Visibility): Int
+
+    @Transaction
+    suspend fun recalculateOrPurgeClustersAfterPull(clusterIds: List<Int>) {
+        if (clusterIds.isEmpty()) return
+        for (clusterId in clusterIds.distinct()) {
+            val cluster = getClusterById(clusterId) ?: continue
+            if (cluster.isDeleted || cluster.syncStatus == com.sunflower.pinpic.data.local.entity.SyncStatus.PENDING) {
+                continue
+            }
+            val remainingCount = getPhotoCountForCluster(clusterId)
+            if (remainingCount == 0) {
+                purgeClusterById(clusterId)
+            } else {
+                val thumbValid = cluster.thumbnailId?.let { thumbId ->
+                    getPhotoById(thumbId)?.let { !it.isDeleted && it.clusterId == clusterId }
+                } ?: false
+                val newThumbnailId = if (thumbValid) {
+                    cluster.thumbnailId
+                } else {
+                    getFirstPhotoForCluster(clusterId)?.localPhotoId
+                }
+                val publicCount = getPhotoCountForClusterAndVisibility(clusterId, Visibility.PUBLIC)
+                val privateCount = getPhotoCountForClusterAndVisibility(clusterId, Visibility.PRIVATE)
+                val visibility = if (publicCount > 0) Visibility.PUBLIC else Visibility.PRIVATE
+                if (cluster.photoCount != remainingCount ||
+                    cluster.publicPhotoCount != publicCount ||
+                    cluster.privatePhotoCount != privateCount ||
+                    cluster.visibility != visibility ||
+                    cluster.thumbnailId != newThumbnailId
+                ) {
+                    updateCluster(
+                        cluster.copy(
+                            photoCount = remainingCount,
+                            publicPhotoCount = publicCount,
+                            privatePhotoCount = privateCount,
+                            visibility = visibility,
+                            thumbnailId = newThumbnailId
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     @Transaction
     suspend fun insertClusterAndPhotos(cluster: ClusterEntity, photos: List<PhotoEntity>): Long {
