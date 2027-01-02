@@ -15,9 +15,6 @@ sealed class Screen {
     /** Auth gate — shown when the user is not signed in. */
     data object Login : Screen()
 
-    /** Onboarding flow — shown on first-ever launch after login. */
-    data object Onboarding : Screen()
-
     /**
      * Main app shell with the bottom navigation bar.
      * Nested nav (Map / Gallery / Events / Search / Profile) lives inside this destination.

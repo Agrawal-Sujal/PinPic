@@ -28,8 +28,8 @@ class SplashViewModel @Inject constructor(
             try {
                 val token = dataStoreManager.jwtTokenFlow.firstOrNull()
                 if (token == null) {
-                    Log.d("Splash", "No token found, redirecting to Onboarding")
-                    _sideEffect.value = SplashSideEffect.NavigationToOnboarding
+                    Log.d("Splash", "No token found, redirecting to Login")
+                    _sideEffect.value = SplashSideEffect.NavigateToLogin
                 } else {
                     val username = dataStoreManager.usernameFlow.firstOrNull()
                     if (username.isNullOrEmpty()) {
@@ -42,7 +42,7 @@ class SplashViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 Log.e("Splash", "Error checking auth status", e)
-                _sideEffect.value = SplashSideEffect.NavigationToOnboarding
+                _sideEffect.value = SplashSideEffect.NavigateToLogin
             }
         }
     }

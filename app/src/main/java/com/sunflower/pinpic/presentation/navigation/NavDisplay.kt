@@ -19,7 +19,6 @@ import com.sunflower.pinpic.presentation.auth.signup.SignUpScreen
 import com.sunflower.pinpic.presentation.auth.username.UsernameScreen
 
 import com.sunflower.pinpic.presentation.common.SnackbarController
-import com.sunflower.pinpic.presentation.onboarding.OnboardingScreen
 import com.sunflower.pinpic.presentation.settings.SettingsScreen
 import com.sunflower.pinpic.presentation.profile.EditProfileScreen
 import com.sunflower.pinpic.presentation.splash.SplashScreen
@@ -58,10 +57,6 @@ fun AppNavDisplay() {
                             backStack.removeLastOrNull()
                             backStack.add(Screen.Main)
                         },
-                        onNavigateToOnBoarding = {
-                            backStack.removeLastOrNull()
-                            backStack.add(Screen.Onboarding)
-                        },
                         onNavigateToUsernameSetup = {
                             backStack.removeLastOrNull()
                             backStack.add(Screen.UsernameSetup)
@@ -69,12 +64,6 @@ fun AppNavDisplay() {
                     )
                 }
 
-                entry<Screen.Onboarding> {
-                    OnboardingScreen(onFinish = {
-                        backStack.removeLastOrNull()
-                        backStack.add(Screen.Login)
-                    })
-                }
                 entry<Screen.Main> {
                     MainScreen(
                         currentTab = currentMainScreen,
