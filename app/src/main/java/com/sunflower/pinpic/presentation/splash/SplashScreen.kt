@@ -47,7 +47,6 @@ import kotlin.time.Duration.Companion.milliseconds
 fun SplashScreen(
     onNavigateToLogin: () -> Unit,
     onNavigateToMain: () -> Unit,
-    onNavigateToOnBoarding: () -> Unit,
     onNavigateToUsernameSetup: () -> Unit,
     viewModel: SplashViewModel = hiltViewModel()
 ) {
@@ -59,7 +58,6 @@ fun SplashScreen(
                 when (effect) {
                     SplashSideEffect.NavigateToLogin -> onNavigateToLogin()
                     SplashSideEffect.NavigateToMain -> onNavigateToMain()
-                    SplashSideEffect.NavigationToOnboarding -> onNavigateToOnBoarding()
                     SplashSideEffect.NavigateToUsernameSetup -> onNavigateToUsernameSetup()
                 }
             }

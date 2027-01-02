@@ -9,8 +9,6 @@ sealed interface SplashSideEffect {
     
     /** Emitted when the user is already authenticated. */
     data object NavigateToMain : SplashSideEffect
-
-    data object NavigationToOnboarding: SplashSideEffect
     
     data object NavigateToUsernameSetup: SplashSideEffect
 }
