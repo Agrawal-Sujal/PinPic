@@ -22,6 +22,8 @@ sealed class Screen {
     data object Main : Screen()
     data object SignUp: Screen()
     data object UsernameSetup: Screen()
+    data class VerifyEmail(val email: String = "") : Screen()
+    data class ForgotPassword(val email: String = "") : Screen()
 
     data object EditProfile : Screen()
     data object Settings : Screen()

@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
@@ -32,7 +33,8 @@ fun SignUpScreen(
     viewModel: SignUpViewModel = hiltViewModel(),
     onNavigateToLogin: () -> Unit,
     onNavigateToHome: () -> Unit,
-    onNavigateToUsernameSetup: () -> Unit
+    onNavigateToUsernameSetup: () -> Unit,
+    onNavigateToVerifyEmail: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -43,6 +45,7 @@ fun SignUpScreen(
                 AuthSideEffect.NavigateToLogin -> onNavigateToLogin()
                 AuthSideEffect.NavigateToHome -> onNavigateToHome()
                 AuthSideEffect.NavigateToUsernameSetup -> onNavigateToUsernameSetup()
+                is AuthSideEffect.NavigateToVerifyEmail -> onNavigateToVerifyEmail(effect.email)
                 else -> Unit
             }
         }
@@ -90,6 +93,21 @@ fun SignUpScreen(
             )
 
             Spacer(modifier = Modifier.height(32.dp))
+
+            OutlinedTextField(
+                value = uiState.nameText,
+                onValueChange = { viewModel.onEvent(AuthUiEvent.OnNameChanged(it)) },
+                label = { Text("Full Name") },
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedTextField(
                 value = uiState.emailText,

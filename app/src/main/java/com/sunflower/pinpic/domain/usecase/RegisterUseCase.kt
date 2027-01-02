@@ -7,10 +7,16 @@ import javax.inject.Inject
 class RegisterUseCase @Inject constructor(
     private val repository: AuthRepository
 ) {
-    suspend operator fun invoke(email: String, password: String): Result<Unit> {
+    suspend operator fun invoke(name: String, email: String, password: String): Result<String> {
+        if (name.isBlank()) {
+            return Result.Error("Name cannot be empty")
+        }
         if (email.isBlank() || password.isBlank()) {
             return Result.Error("Email and password cannot be empty")
         }
-        return repository.register(email, password)
+        if (password.length < 8) {
+            return Result.Error("Password must be at least 8 characters")
+        }
+        return repository.register(name, email, password)
     }
 }
