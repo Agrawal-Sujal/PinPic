@@ -60,6 +60,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.findByName("releaseKeyConfig") ?: signingConfig
+        }
         getByName("release") {
             signingConfig = signingConfigs.findByName("releaseKeyConfig")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

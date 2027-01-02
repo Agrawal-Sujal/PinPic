@@ -11,10 +11,14 @@ import com.sunflower.pinpic.common.Result
 import com.sunflower.pinpic.data.local.AppDatabase
 import com.sunflower.pinpic.data.local.datastore.DataStoreManager
 import com.sunflower.pinpic.data.remote.api.AuthApi
+import com.sunflower.pinpic.data.remote.dto.AuthResponse
+import com.sunflower.pinpic.data.remote.dto.EmailRequest
 import com.sunflower.pinpic.data.remote.dto.GoogleAuthRequest
 import com.sunflower.pinpic.data.remote.dto.LoginRequest
 import com.sunflower.pinpic.data.remote.dto.RegisterRequest
+import com.sunflower.pinpic.data.remote.dto.ResetPasswordRequest
 import com.sunflower.pinpic.data.remote.dto.SetUsernameRequest
+import com.sunflower.pinpic.data.remote.dto.VerifyEmailRequest
 import com.sunflower.pinpic.data.remote.parseResponse
 import com.sunflower.pinpic.domain.map.MapClusteringSystem
 import com.sunflower.pinpic.domain.repository.AuthRepository
@@ -37,38 +41,47 @@ class AuthRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context
 ) : AuthRepository {
 
+    private suspend fun saveSession(data: AuthResponse) {
+        val userIdStr = data.userId?.toString()
+        dataStoreManager.saveAuthInfo(
+            jwt = data.jwt,
+            username = data.username,
+            email = data.emailId,
+            pictureUrl = data.profileUrl,
+            userId = userIdStr
+        )
+        val deviceResult = deviceRepository.getOrRegisterDeviceId(
+            jwtToken = data.jwt,
+            userId = userIdStr
+        )
+        if (deviceResult.isNullOrBlank()) {
+            Log.w("AuthRepositoryImpl", "Device registration failed after login")
+        }
+    }
+
     override suspend fun login(email: String, password: String): Result<Unit> {
         val result = parseResponse {
-            api.login(LoginRequest(email, password))
+            api.login(LoginRequest(email.trim(), password))
         }
 
-       return when (result) {
+        return when (result) {
             is Result.Success -> {
-                val userIdStr = result.data.userId?.toString()
-                dataStoreManager.saveAuthInfo(
-                    jwt = result.data.jwt,
-                    username = result.data.username,
-                    email = result.data.emailId,
-                    pictureUrl = result.data.profileUrl,
-                    userId = userIdStr
-                )
-                // If we don't have the device ID, trigger the request to get it and store it in DataStore
-                val deviceResult = deviceRepository.getOrRegisterDeviceId(
-                    jwtToken = result.data.jwt,
-                    userId = userIdStr
-                )
-                if (deviceResult.isNullOrBlank()) {
-                    Log.w("AuthRepositoryImpl", "Device registration failed after login")
-                }
+                saveSession(result.data)
                 Result.Success(Unit)
             }
             is Result.Error -> Result.Error(result.message)
         }
     }
 
-    override suspend fun register(email: String, password: String): Result<Unit> {
-        return parseResponse {
-            api.register(RegisterRequest(email, password))
+    override suspend fun register(name: String, email: String, password: String): Result<String> {
+        val result = parseResponse {
+            api.register(RegisterRequest(name = name.trim(), email = email.trim(), password = password))
+        }
+        return when (result) {
+            is Result.Success -> Result.Success(
+                result.data.message.ifBlank { "Account created. Please check your email for a verification code." }
+            )
+            is Result.Error -> Result.Error(result.message)
         }
     }
 
@@ -79,24 +92,64 @@ class AuthRepositoryImpl @Inject constructor(
 
         return when (result) {
             is Result.Success -> {
-                val userIdStr = result.data.userId?.toString()
-                dataStoreManager.saveAuthInfo(
-                    jwt = result.data.jwt,
-                    username = result.data.username,
-                    email = result.data.emailId,
-                    pictureUrl = result.data.profileUrl,
-                    userId = userIdStr
-                )
-                // If we don't have the device ID, trigger the request to get it and store it in DataStore
-                val deviceResult = deviceRepository.getOrRegisterDeviceId(
-                    jwtToken = result.data.jwt,
-                    userId = userIdStr
-                )
-                if (deviceResult.isNullOrBlank()) {
-                    Log.w("AuthRepositoryImpl", "Device registration failed after login")
-                }
+                saveSession(result.data)
                 Result.Success(Unit)
             }
+            is Result.Error -> Result.Error(result.message)
+        }
+    }
+
+    override suspend fun verifyEmail(email: String, code: String): Result<Unit> {
+        val result = parseResponse {
+            api.verifyEmail(VerifyEmailRequest(email = email.trim(), code = code.trim()))
+        }
+        return when (result) {
+            is Result.Success -> {
+                saveSession(result.data)
+                Result.Success(Unit)
+            }
+            is Result.Error -> Result.Error(result.message)
+        }
+    }
+
+    override suspend fun resendVerification(email: String): Result<String> {
+        val result = parseResponse {
+            api.resendVerification(EmailRequest(email = email.trim()))
+        }
+        return when (result) {
+            is Result.Success -> Result.Success(
+                result.data.message.ifBlank { "Verification code sent." }
+            )
+            is Result.Error -> Result.Error(result.message)
+        }
+    }
+
+    override suspend fun forgotPassword(email: String): Result<String> {
+        val result = parseResponse {
+            api.forgotPassword(EmailRequest(email = email.trim()))
+        }
+        return when (result) {
+            is Result.Success -> Result.Success(
+                result.data.message.ifBlank { "If an account exists for that email, a reset code has been sent." }
+            )
+            is Result.Error -> Result.Error(result.message)
+        }
+    }
+
+    override suspend fun resetPassword(email: String, code: String, newPassword: String): Result<String> {
+        val result = parseResponse {
+            api.resetPassword(
+                ResetPasswordRequest(
+                    email = email.trim(),
+                    code = code.trim(),
+                    newPassword = newPassword
+                )
+            )
+        }
+        return when (result) {
+            is Result.Success -> Result.Success(
+                result.data.message.ifBlank { "Password reset successfully." }
+            )
             is Result.Error -> Result.Error(result.message)
         }
     }
@@ -111,7 +164,6 @@ class AuthRepositoryImpl @Inject constructor(
 
         return when (result) {
             is Result.Success -> {
-                // Update username in DataStore
                 dataStoreManager.saveAuthInfo(
                     username = username
                 )

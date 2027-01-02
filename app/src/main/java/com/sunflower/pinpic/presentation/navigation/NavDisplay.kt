@@ -14,9 +14,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import com.sunflower.pinpic.presentation.auth.forgot.ForgotPasswordScreen
 import com.sunflower.pinpic.presentation.auth.login.LoginScreen
 import com.sunflower.pinpic.presentation.auth.signup.SignUpScreen
 import com.sunflower.pinpic.presentation.auth.username.UsernameScreen
+import com.sunflower.pinpic.presentation.auth.verify.VerifyEmailScreen
 
 import com.sunflower.pinpic.presentation.common.SnackbarController
 import com.sunflower.pinpic.presentation.settings.SettingsScreen
@@ -88,6 +90,12 @@ fun AppNavDisplay() {
                         onNavigateToUsernameSetup = {
                             backStack.removeLastOrNull()
                             backStack.add(Screen.UsernameSetup)
+                        },
+                        onNavigateToForgotPassword = { email ->
+                            backStack.add(Screen.ForgotPassword(email))
+                        },
+                        onNavigateToVerifyEmail = { email ->
+                            backStack.add(Screen.VerifyEmail(email))
                         }
                     )
                 }
@@ -104,6 +112,34 @@ fun AppNavDisplay() {
                         onNavigateToUsernameSetup = {
                             backStack.removeLastOrNull()
                             backStack.add(Screen.UsernameSetup)
+                        },
+                        onNavigateToVerifyEmail = { email ->
+                            backStack.add(Screen.VerifyEmail(email))
+                        }
+                    )
+                }
+                entry<Screen.VerifyEmail> { screen ->
+                    VerifyEmailScreen(
+                        initialEmail = screen.email,
+                        onNavigateToHome = {
+                            backStack.clear()
+                            backStack.add(Screen.Main)
+                        },
+                        onNavigateToUsernameSetup = {
+                            backStack.clear()
+                            backStack.add(Screen.UsernameSetup)
+                        },
+                        onNavigateToLogin = {
+                            backStack.clear()
+                            backStack.add(Screen.Login)
+                        }
+                    )
+                }
+                entry<Screen.ForgotPassword> { screen ->
+                    ForgotPasswordScreen(
+                        initialEmail = screen.email,
+                        onNavigateToLogin = {
+                            backStack.removeLastOrNull()
                         }
                     )
                 }

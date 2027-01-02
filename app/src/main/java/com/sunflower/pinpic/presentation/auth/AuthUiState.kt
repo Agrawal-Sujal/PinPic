@@ -1,6 +1,7 @@
 package com.sunflower.pinpic.presentation.auth
 
 data class AuthUiState(
+    val nameText: String = "",
     val emailText: String = "",
     val passwordText: String = "",
     val confirmPasswordText: String = "",

@@ -33,7 +33,9 @@ fun LoginScreen(
     viewModel: LoginViewModel = hiltViewModel(),
     onNavigateToSignUp: () -> Unit,
     onNavigateToHome: () -> Unit,
-    onNavigateToUsernameSetup: () -> Unit
+    onNavigateToUsernameSetup: () -> Unit,
+    onNavigateToForgotPassword: (String) -> Unit,
+    onNavigateToVerifyEmail: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -44,6 +46,8 @@ fun LoginScreen(
                 AuthSideEffect.NavigateToSignUp -> onNavigateToSignUp()
                 AuthSideEffect.NavigateToHome -> onNavigateToHome()
                 AuthSideEffect.NavigateToUsernameSetup -> onNavigateToUsernameSetup()
+                is AuthSideEffect.NavigateToForgotPassword -> onNavigateToForgotPassword(effect.email)
+                is AuthSideEffect.NavigateToVerifyEmail -> onNavigateToVerifyEmail(effect.email)
                 else -> Unit
             }
         }
