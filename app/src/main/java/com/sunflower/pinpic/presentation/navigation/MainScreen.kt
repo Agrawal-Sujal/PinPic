@@ -143,13 +143,13 @@ fun MainScreen(
                                     isFollowing = user.isFollowing
                                 )
                             )
-                        },
-                        onLogout = onLogout
+                        }
                     )
                 }
                 entry<Screen.Settings> {
                     SettingsScreen(
-                        onBack = { backStack.removeLastOrNull() }
+                        onBack = { backStack.removeLastOrNull() },
+                        onLogout = onLogout
                     )
                 }
                 entry<Screen.EditProfile> {

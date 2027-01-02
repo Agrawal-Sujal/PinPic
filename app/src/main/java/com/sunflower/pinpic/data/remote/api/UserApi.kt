@@ -91,4 +91,9 @@ interface UserApi {
         @Header("Authorization") bearerToken: String,
         @Path("userId") userId: String
     ): Response<List<UserProfileResponse>>
+
+    @DELETE("users/account")
+    suspend fun deleteAccount(
+        @Header("Authorization") bearerToken: String
+    ): Response<Unit>
 }

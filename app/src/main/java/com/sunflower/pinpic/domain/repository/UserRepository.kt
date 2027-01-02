@@ -26,4 +26,5 @@ interface UserRepository {
     suspend fun unfollowUser(userId: String): Result<Unit>
     suspend fun getFollowers(userId: String): Result<List<UserProfileResponse>>
     suspend fun getFollowings(userId: String): Result<List<UserProfileResponse>>
+    suspend fun deleteAccount(): Result<Unit>
 }

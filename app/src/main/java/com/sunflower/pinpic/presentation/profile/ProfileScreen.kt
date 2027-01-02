@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Person
@@ -41,43 +40,9 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
     onNavigateToEditProfile: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
-    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {},
-    onLogout: () -> Unit = {}
+    onNavigateToUserProfile: (UserProfileResponse) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
-
-    LaunchedEffect(viewModel) {
-        viewModel.sideEffect.collect { effect ->
-            when (effect) {
-                ProfileSideEffect.NavigateToLogin -> onLogout()
-            }
-        }
-    }
-
-    if (uiState.showLogoutConfirmation) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissLogoutConfirmation() },
-            title = { Text("Log Out") },
-            text = {
-                Text("Are you sure you want to log out of PinPic? Local cached photos and data will be cleared from this device.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { viewModel.confirmLogout() },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("Log Out", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissLogoutConfirmation() }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val cardColor = MaterialTheme.colorScheme.surface
@@ -291,51 +256,6 @@ fun ProfileScreen(
                     icon = Icons.Outlined.Info,
                     iconTint = MaterialTheme.colorScheme.secondary,
                     title = "About PinPic"
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Logout Button
-        Button(
-            onClick = { viewModel.requestLogoutConfirmation() },
-            enabled = !uiState.isLoggingOut,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error.copy(
-                    alpha = 0.1f
-                )
-            ),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            if (uiState.isLoggingOut) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.error
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "Logging Out...",
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-            } else {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ExitToApp,
-                    contentDescription = "Logout",
-                    tint = MaterialTheme.colorScheme.error
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "Log Out",
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
                 )
             }
         }

@@ -205,4 +205,19 @@ class UserRepositoryImpl @Inject constructor(
             Result.Error(e.message ?: "Unknown error")
         }
     }
+
+    override suspend fun deleteAccount(): Result<Unit> {
+        return try {
+            val token = dataStoreManager.jwtTokenFlow.firstOrNull()
+                ?: return Result.Error("Not logged in")
+            val response = userApi.deleteAccount("Bearer $token")
+            if (response.isSuccessful) {
+                Result.Success(Unit)
+            } else {
+                Result.Error("Failed to delete account")
+            }
+        } catch (e: Exception) {
+            Result.Error(e.message ?: "Unknown error")
+        }
+    }
 }
